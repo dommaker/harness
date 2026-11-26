@@ -267,7 +267,7 @@ describe('sync-docs --agents', () => {
       await syncDocs({ projectPath: testDir, agents: true }, io);
 
       const content = fs.readFileSync(path.join(testDir, 'AGENTS.md'), 'utf-8');
-      expect(content).toContain('模块上下文正本：`.harness/CONTEXT.md`（模块锚点组织），改动代码时同步更新');
+      expect(content).toContain('模块上下文正本：`.harness/CONTEXT.md`（模块锚点组织），更新前先形成原因、证据和文件范围，经频道批准后写入');
       expect(content).not.toContain('各源码目录的 `CONTEXT.md`');
       expect(content).not.toContain('缺失目录可由 `harness sync-docs` 生成模板');
       // 知识库行不受影响
@@ -288,7 +288,7 @@ describe('sync-docs --agents', () => {
       await syncDocs({ projectPath: testDir, agents: true }, io);
 
       const content = fs.readFileSync(path.join(testDir, 'AGENTS.md'), 'utf-8');
-      expect(content).toContain('各源码目录的 `CONTEXT.md` 是权威模块文档（现有 1 个），改动代码时同步更新');
+      expect(content).toContain('各源码目录的 `CONTEXT.md` 是权威模块文档（现有 1 个），更新前先形成原因、证据和文件范围，经频道批准后写入');
       expect(content).not.toContain('模块上下文正本');
 
       expect(await syncDocs({ projectPath: testDir, agents: true, check: true }, io)).toEqual({ kind: 'ok' });

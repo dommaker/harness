@@ -213,10 +213,12 @@ describe('init 的脚手架 plan 站点面', () => {
     expect(changelogFile(PROJECT, 'simple').content).not.toContain('Keep a Changelog');
   });
 
-  it('CONTEXT.md 模板按目录渲染', () => {
+  it('CONTEXT.md 模板按目录渲染，并要求先由人确认更新范围', () => {
     const content = contextDocFile(PROJECT, 'src').content;
     expect(content).toContain('# src');
     expect(content).toContain('## 职责');
+    expect(content).toContain('先由人确认需要更新的文件和范围');
+    expect(content).not.toContain('请求它分析并填写');
   });
 });
 

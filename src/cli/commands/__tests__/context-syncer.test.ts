@@ -62,7 +62,8 @@ const CONTEXT_MD_SKELETON = `# src
 
 > 此文件描述 src 目录的职责和上下文
 > 更新前先列出文档当前说法、代码实际情况和可核对证据。
-> 先由人确认需要更新的文件和范围，再按批准范围填写；发现额外文件时重新确认。
+> 代码改动直接涉及的事实时同步更新，并与代码一起评审。
+> 后台自主修改先列出原因、证据和文件范围，经人批准后执行。
 
 ## 职责
 
@@ -104,11 +105,13 @@ describe('createContextMd 消费 scaffold 正本（harness#150）', () => {
     expect(contextDocFile(PROJECT, 'src').content).toBe(CONTEXT_MD_SKELETON);
   });
 
-  it('正本文案钉住：证据和人审范围引导 + 注释形占位', async () => {
+  it('正本文案钉住：证据、同步边界和后台人审引导 + 注释形占位', async () => {
     const content = contextDocFile(PROJECT, 'src').content;
 
     expect(content).toContain('> 更新前先列出文档当前说法、代码实际情况和可核对证据。');
-    expect(content).toContain('> 先由人确认需要更新的文件和范围，再按批准范围填写；发现额外文件时重新确认。');
+    expect(content).toContain('> 代码改动直接涉及的事实时同步更新，并与代码一起评审。');
+    expect(content).toContain('> 后台自主修改先列出原因、证据和文件范围，经人批准后执行。');
+    expect(content).not.toContain('先由人确认需要更新的文件和范围');
     expect(content).not.toContain('请求它分析并填写');
     expect(content).toContain('<!-- 本目录的核心职责是什么 -->');
     expect(content).not.toContain('本目录的核心职责是？');

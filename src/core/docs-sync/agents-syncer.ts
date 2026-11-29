@@ -129,11 +129,11 @@ export async function buildAgentsMd(projectPath: string, srcDirs: string[]): Pro
   if (contextDocPath) {
     // 正本模型：模块上下文沉淀归并到业务仓单一正本（模块锚点组织），
     // 散置 CONTEXT.md 指引与该模型矛盾，正本在场时整行替代
-    lines.push(`- 模块上下文正本：\`${contextDocPath}\`（模块锚点组织），更新前先形成原因、证据和文件范围，经频道批准后写入`);
+    lines.push(`- 模块上下文正本：\`${contextDocPath}\`（模块锚点组织）；代码改动直接涉及的事实时同步更新，后台自主修改须经频道批准`);
   } else {
     lines.push(
       contextDocCount > 0
-        ? `- 各源码目录的 \`CONTEXT.md\` 是权威模块文档（现有 ${contextDocCount} 个），更新前先形成原因、证据和文件范围，经频道批准后写入`
+        ? `- 各源码目录的 \`CONTEXT.md\` 是权威模块文档（现有 ${contextDocCount} 个）；代码改动直接涉及的事实时同步更新，后台自主修改须经频道批准`
         : '- 各源码目录的 `CONTEXT.md` 是权威模块文档，缺失目录可由 `harness sync-docs` 生成模板'
     );
   }

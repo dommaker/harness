@@ -193,9 +193,7 @@ export type {
 export {
   CheckpointValidator,
   PassesGate,
-  CSOValidator,
 } from './core/validators';
-export type { CSOIssue, CSOValidationResult } from './core/validators';
 export type {
   PassesGateConfig,
   PassesGateCheckResult,
@@ -203,11 +201,6 @@ export type {
   TestResult,
   TaskTestResult,
 } from './types/passes-gate';
-export type {
-  StepMeta,
-  ToolMeta,
-  WorkflowMeta,
-} from './types/cso';
 
 // ========================================
 // 监控（Execution Trace 收集/分析/轮转备份清理）

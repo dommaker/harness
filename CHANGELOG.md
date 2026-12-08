@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changes
+- refactor(public-api)!: 删除已无生产消费者的 CSO 验证面（ADR-0038 follow-up；studio#659 已删除唯一名义消费端点）：移除 `CSOValidator`、`CSOIssue`、`CSOValidationResult`、`WorkflowMeta`、`StepMeta`、`ToolMeta` 及其实现与专测，harness CLI、studio、mcp-local-rag 当前均无调用。**迁移**：删除对应 import；仍需描述校验的消费方在自有域内实现，harness 不再提供该 workflow 时代验证器。`CheckpointValidator`、`PassesGate` 及其公共类型不变
+
 ## [5.1.0] - 2026-11-26
 
 ### Changes

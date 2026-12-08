@@ -21,7 +21,6 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'AgentLifecycle',
   'CANDIDATE_KIND_LABEL',
   'CONSTRAINTS',
-  'CSOValidator',
   'CheckpointValidator',
   'ColdStartImporter',
   'ConstraintViolationError',

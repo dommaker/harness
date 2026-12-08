@@ -43,7 +43,7 @@ The layering `types → utils → core → 领域层 → cli` is machine-enforce
 
 | Directory | Purpose |
 |-----------|---------|
-| `src/core/` | Constraint engine, validators (checkpoint, CSO, passes-gate), project config loading |
+| `src/core/` | Constraint engine, validators (checkpoint, passes-gate), project config loading |
 | `src/gates/` | Quality gates: acceptance, command blacklist, contract (OpenAPI), performance, review, security |
 | `src/monitoring/` | Execution Trace collection/analysis |
 | `src/failure/` | Error classification (extensible rules) and failure recording (file-based) |

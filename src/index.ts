@@ -303,7 +303,7 @@ export type {
 
 // ========================================
 // Completion Checkers
-// 提交集收尾软观测三纯判定函数：tdd-chain / phase-format / contract-presence。
+// 提交集收尾软观测两纯判定函数：tdd-chain / phase-format。
 // 纯函数直接 export，不进 ConstraintCheck 闭环注册表。
 // ========================================
 export {
@@ -313,7 +313,6 @@ export {
   TESTS_NONE_RE,
   verifyPhaseFormat,
   PHASE_SUBJECT_RE,
-  verifyContractPresence,
 } from './completion-checkers';
 export type {
   CheckerVerdict,
@@ -321,8 +320,6 @@ export type {
   CommitInput,
   CommitFileClassification,
   CompletionCheckersConfig,
-  ContractPresenceContext,
-  ContractPresenceResult,
   PhaseFormatResult,
   TddChainResult,
 } from './completion-checkers';

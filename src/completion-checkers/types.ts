@@ -1,7 +1,7 @@
 /**
  * Completion Checkers 类型定义
  *
- * 三个纯判定函数共享的输入/输出/配置类型。
+ * 两个纯判定函数共享的输入/输出/配置类型。
  * 与 ConstraintCheck 闭环注册表无关：直接 export，不注册、不碰 checkers/index.ts。
  * 函数不碰文件系统与 git，commits 由调用方（git log）供给。
  */
@@ -47,23 +47,9 @@ export interface PhaseFormatResult {
   commits: CommitVerdict[];
 }
 
-/** verifyContractPresence 上下文（类型→字段的判定方法映射是代码不是配置） */
-export interface ContractPresenceContext {
-  /** review 类型契约：调用方已解析的 metadata.reviewReport */
-  reviewReport?: unknown;
-  [key: string]: unknown;
-}
-
-/** verifyContractPresence 结果 */
-export interface ContractPresenceResult {
-  checker: 'contract-presence';
-  verdict: 'pass' | 'violation' | 'skip';
-  detail?: string;
-}
-
 /**
  * completion_checkers 配置（对应 yml 顶层键 `completion_checkers:`，消费方自解）。
- * 只配开关/glob/契约类型清单；协议格式（Tested-By、Tests: none、phase 结构）写死为机制本体。
+ * 只配开关/glob；协议格式（Tested-By、Tests: none、phase 结构）写死为机制本体。
  * 缺省 = 全开 + 默认 glob。
  */
 export interface CompletionCheckersConfig {
@@ -73,12 +59,9 @@ export interface CompletionCheckersConfig {
   checkers?: {
     tddChain?: boolean;
     phaseFormat?: boolean;
-    contractPresence?: boolean;
   };
   /** 测试文件 glob，缺省 DEFAULT_TEST_GLOBS */
   testGlobs?: string[];
   /** 非代码文件 glob，缺省 DEFAULT_NONCODE_GLOBS */
   noncodeGlobs?: string[];
-  /** 契约类型清单：类型在清单内才判定，无表项 = skip */
-  contracts?: string[];
 }

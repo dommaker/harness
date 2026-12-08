@@ -157,8 +157,6 @@ const PUBLISHED_ENTRY_TYPES: Record<string, string[]> = {
     'ConsumptionMode',
     'ContextDocsCheck',
     'ContextFilesConfig',
-    'ContractPresenceContext',
-    'ContractPresenceResult',
     'DecayConfig',
     'DiagnoseThresholds',
     'DirCountActual',

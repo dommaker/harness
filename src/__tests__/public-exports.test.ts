@@ -81,7 +81,6 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'restoreConfig',
   'retireConstraint',
   'updateRequiredDirs',
-  'verifyContractPresence',
   'verifyPhaseFormat',
   'verifyReleaseArtifacts',
   'verifyTddChain',

@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changes
+- refactor(public-api)!: 删除 `verifyContractPresence`、`ContractPresenceContext`、`ContractPresenceResult` 及 `CompletionCheckersConfig` 的 `contractPresence`/`contracts` 配置字段，连同实现与专测一并移除。重评 studio#649 的「通用件不随单一消费方删除」保留决定：该实现只支持 `review` 一种判定，与 studio 前置硬闸重复，唯一消费方删除后 harness/studio/mcp-local-rag 持续零生产调用，通用扩展面没有现实需求。**迁移**：删除对应 import 与配置键；仍需契约在场判定的消费方在自有域内实现。`verifyTddChain`、`verifyPhaseFormat` 及其余配置字段不变
 - refactor(public-api)!: 删除已无生产消费者的 CSO 验证面（ADR-0038 follow-up；studio#659 已删除唯一名义消费端点）：移除 `CSOValidator`、`CSOIssue`、`CSOValidationResult`、`WorkflowMeta`、`StepMeta`、`ToolMeta` 及其实现与专测，harness CLI、studio、mcp-local-rag 当前均无调用。**迁移**：删除对应 import；仍需描述校验的消费方在自有域内实现，harness 不再提供该 workflow 时代验证器。`CheckpointValidator`、`PassesGate` 及其公共类型不变
 
 ## [5.1.0] - 2026-11-26

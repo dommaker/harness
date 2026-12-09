@@ -131,7 +131,6 @@ const PUBLISHED_ENTRY_TYPES: Record<string, string[]> = {
     'CheckpointContext',
     'CheckpointResult',
     'ClassificationResult',
-    'CommitFileClassification',
     'CommitInput',
     'CommitVerdict',
     'CompletionCheckersConfig',

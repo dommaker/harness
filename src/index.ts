@@ -304,7 +304,6 @@ export type {
 // 纯函数直接 export，不进 ConstraintCheck 闭环注册表。
 // ========================================
 export {
-  classifyCommitFiles,
   verifyTddChain,
   TESTED_BY_RE,
   TESTS_NONE_RE,
@@ -315,7 +314,6 @@ export type {
   CheckerVerdict,
   CommitVerdict,
   CommitInput,
-  CommitFileClassification,
   CompletionCheckersConfig,
   PhaseFormatResult,
   TddChainResult,

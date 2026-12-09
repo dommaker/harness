@@ -55,7 +55,6 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'checkConstraint',
   'checkConstraints',
   'checkRequiredDirs',
-  'classifyCommitFiles',
   'collectConstraints',
   'collectProposalMaterial',
   'collectUsageByConstraint',
@@ -90,6 +89,17 @@ describe('公共导出清单（ADR-0003）', () => {
   it('包根运行时导出键集合与显式清单一致', async () => {
     const mod = await import('../index');
     expect(Object.keys(mod).sort()).toEqual([...EXPECTED_RUNTIME_EXPORTS].sort());
+  });
+
+  it('classifyCommitFiles 仅保留内部导出，专用类型不再经包根导入', async () => {
+    // @ts-expect-error 分类实现仍供 tdd-chain 内部使用，包根类型承诺已收回
+    const removedType: import('../index').CommitFileClassification | undefined = undefined;
+    const root = await import('../index');
+    const internal = await import('../completion-checkers');
+
+    expect(removedType).toBeUndefined();
+    expect('classifyCommitFiles' in root).toBe(false);
+    expect(typeof internal.classifyCommitFiles).toBe('function');
   });
 
   it('#217 外部摄入接口与 barrel 导出出清，外部来源标记保留', async () => {

@@ -158,10 +158,22 @@ describe('包根类型面（ADR-0022 关联类型随迁）', () => {
     expect(removedType).toBeUndefined();
   });
 
+  it('check() 专用类型不再是包根可导入类型（编译期钉）', () => {
+    // @ts-expect-error check() 删除后，输入类型随迁
+    const removedInput: import('../index').TestResult | undefined = undefined;
+    // @ts-expect-error check() 删除后，违规类型随迁
+    const removedViolation: import('../index').PassesGateViolation | undefined = undefined;
+    // @ts-expect-error check() 删除后，结果类型随迁
+    const removedResult: import('../index').PassesGateCheckResult | undefined = undefined;
+    expect(removedInput).toBeUndefined();
+    expect(removedViolation).toBeUndefined();
+    expect(removedResult).toBeUndefined();
+  });
+
   it('活类型仍可经包根导入（防止删多）', () => {
-    const liveCheck: import('../index').PassesGateCheckResult = { allowed: true };
+    const liveConfig: import('../index').PassesGateConfig = { allowPartialPass: true };
     const liveTask: import('../index').TaskTestResult = { passed: true, command: 'npm test' };
-    expect(liveCheck.allowed).toBe(true);
+    expect(liveConfig.allowPartialPass).toBe(true);
     expect(liveTask.command).toBe('npm test');
   });
 
@@ -275,7 +287,7 @@ describe('包根类型面（ADR-0022 关联类型随迁）', () => {
   it('包根 barrel 不再提及 #199 A 桶（删除）与 B 桶（收回）符号', () => {
     const source = fs.readFileSync(path.join(__dirname, '../index.ts'), 'utf-8');
     const all = [...ISSUE199_A_DELETED_SYMBOLS, ...ISSUE199_B_RETRACTED_SYMBOLS];
-    // 子串扫描的误报面逐个核过：留存符号（PassesGateCheckResult 等）不含上列任一名称
+    // 子串扫描的误报面逐个核过：留存符号不含上列任一名称
     expect(all.filter((name) => source.includes(name))).toEqual([]);
   });
 

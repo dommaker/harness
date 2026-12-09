@@ -196,9 +196,6 @@ export {
 } from './core/validators';
 export type {
   PassesGateConfig,
-  PassesGateCheckResult,
-  PassesGateViolation,
-  TestResult,
   TaskTestResult,
 } from './types/passes-gate';
 

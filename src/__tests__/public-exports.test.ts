@@ -41,7 +41,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'KnowledgeIngest',
   'KnowledgeLifecycle',
   'KnowledgeQuery',
-  'PHASE_SUBJECT_RE',  'PassesGate',
+  'PHASE_SUBJECT_RE',
   'RequiredDirsMarkerError',
   'SessionManager',
   'TESTED_BY_RE',
@@ -100,6 +100,15 @@ describe('公共导出清单（ADR-0003）', () => {
     expect(removedType).toBeUndefined();
     expect('classifyCommitFiles' in root).toBe(false);
     expect(typeof internal.classifyCommitFiles).toBe('function');
+  });
+
+  it('PassesGate 仅保留内部导出，CheckpointValidator 包根导出不受影响', async () => {
+    const root = await import('../index');
+    const internal = await import('../core/validators');
+
+    expect('PassesGate' in root).toBe(false);
+    expect(typeof internal.PassesGate).toBe('function');
+    expect(typeof root.CheckpointValidator).toBe('function');
   });
 
   it('#217 外部摄入接口与 barrel 导出出清，外部来源标记保留', async () => {

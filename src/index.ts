@@ -192,7 +192,6 @@ export type {
 } from './types/checkpoint';
 export {
   CheckpointValidator,
-  PassesGate,
 } from './core/validators';
 export type {
   PassesGateConfig,

@@ -189,9 +189,18 @@ describe('包根类型面（ADR-0022 关联类型随迁）', () => {
     expect(removedResult).toBeUndefined();
   });
 
-  it('活类型仍可经包根导入（防止删多）', () => {
-    const liveConfig: import('../index').PassesGateConfig = { allowPartialPass: true };
-    const liveTask: import('../index').TaskTestResult = { passed: true, command: 'npm test' };
+  it('PassesGate 配置与私有产出类型不再经包根导入', async () => {
+    // @ts-expect-error 配置类型只服务内部 PassesGate 与 CLI，包根承诺已收回
+    const removedConfig: import('../index').PassesGateConfig | undefined = undefined;
+    // @ts-expect-error 产出类型只服务私有 runTest，包根承诺已收回
+    const removedTask: import('../index').TaskTestResult | undefined = undefined;
+    const internal = await import('../core/validators');
+    const liveConfig: import('../core/validators').PassesGateConfig = { allowPartialPass: true };
+    const liveTask: import('../core/validators').TaskTestResult = { passed: true, command: 'npm test' };
+
+    expect(removedConfig).toBeUndefined();
+    expect(removedTask).toBeUndefined();
+    expect(typeof internal.PassesGate).toBe('function');
     expect(liveConfig.allowPartialPass).toBe(true);
     expect(liveTask.command).toBe('npm test');
   });

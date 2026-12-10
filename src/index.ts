@@ -193,10 +193,6 @@ export type {
 export {
   CheckpointValidator,
 } from './core/validators';
-export type {
-  PassesGateConfig,
-  TaskTestResult,
-} from './types/passes-gate';
 
 // ========================================
 // 监控（Execution Trace 收集/分析/轮转备份清理）

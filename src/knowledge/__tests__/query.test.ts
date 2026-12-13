@@ -409,14 +409,15 @@ describe('KnowledgeQuery', () => {
       expect(fresh.entries.map(e => e.id)).toEqual(['DEC-002', 'DEC-003']);
       expect(fresh.truncated).toBe(true);
 
-      // 剥成旧格式（外部旧库现场）
+      // 剥成旧格式（外部旧库现场）：剥 tokenCount、写成裸条目数组（v2 之前的正形）
       const indexPath = path.join(tempDir, 'index.json');
-      const raw = JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
-      fs.writeFileSync(indexPath, JSON.stringify(raw.map((e: Record<string, unknown>) => {
+      const doc = JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
+      const entries = (Array.isArray(doc) ? doc : doc.entries).map((e: Record<string, unknown>) => {
         const rest = { ...e };
         delete rest.tokenCount;
         return rest;
-      }), null, 2), 'utf-8');
+      });
+      fs.writeFileSync(indexPath, JSON.stringify(entries, null, 2), 'utf-8');
 
       const fallback = query.query(budget({ maxEntries: 2 }));
       expect(fallback.entries.map(e => e.id)).toEqual(fresh.entries.map(e => e.id));

@@ -31,6 +31,11 @@ jest.mock('fs', () => {
       if (name(p).endsWith('index.json')) indexWriteBucket.push(name(p));
       return (actual.writeFileSync as (...args: unknown[]) => unknown)(p, ...rest);
     }),
+    // ADR-0043：index.json 改经 tmp+rename 原子替换，落盘计数移到 rename 目标上
+    renameSync: jest.fn((from: unknown, to: unknown, ...rest: unknown[]) => {
+      if (name(to).endsWith('index.json')) indexWriteBucket.push(name(to));
+      return (actual.renameSync as (...args: unknown[]) => unknown)(from, to, ...rest);
+    }),
   };
 });
 
@@ -215,6 +220,23 @@ describe('KnowledgeIngest', () => {
     });
 
     it('去重扫描每批一次：目录扫描不随批内条目数放大', () => {
+      // 口径（ADR-0043）：锁内 tmp 残留清理也读一次目录（O(1)、不随批大小放大），
+      // 故不断言绝对次数，改断「1 条批 == 3 条批」的缩放基准
+      const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'd7-ingest-scan-base-'));
+      let baselineScans = 0;
+      try {
+        const baseIngest = new KnowledgeIngest(new KnowledgeStore({ baseDir }));
+        dirScans().length = 0;
+        baseIngest.ingestBatch(
+          [{ title: 'BaselineOne', type: 'decision', content: 'baseline content here' }],
+          { source: 'test', layer: 'project' },
+        );
+        baselineScans = dirScans().filter(p => p === baseDir).length;
+        expect(baselineScans).toBeGreaterThan(0); // 正对照：基线批真扫过目录
+      } finally {
+        fs.rmSync(baseDir, { recursive: true, force: true });
+      }
+
       const results = ingest.ingestBatch(
         [
           { title: 'BatchViewOne', type: 'decision', content: 'content number one here' },
@@ -226,7 +248,7 @@ describe('KnowledgeIngest', () => {
 
       expect(results.every(r => r.status === 'accepted')).toBe(true);
       expect(store.list()).toHaveLength(3); // 正对照：三条真落库
-      expect(dirScans().filter(p => p === tempDir)).toHaveLength(1);
+      expect(dirScans().filter(p => p === tempDir)).toHaveLength(baselineScans);
     });
 
     it('批内同标题：第二条经共享视图 merge 进第一条，store 只有一条', () => {

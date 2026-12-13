@@ -3,6 +3,14 @@
 ## 职责
 知识引擎：知识存储(CRUD)、语义查询、质量审计(Audit，健康面唯一正本)、生命周期管理、冷启动导入、摄入前校验(validateEntry)。
 
+## 写路径加固（ADR-0043，2026-12-12 架构评估 Phase 4 实施件）
+
+- **原子替换**：条目 Markdown 与 index.json 全部经同目录 temp+fsync+rename 落盘（`atomic-write.ts` 正本），崩溃只残留 `.tmp`，rename 失败清 tmp 再抛
+- **跨进程写锁**：save/saveAll/applyAll/delete/update/rebuildIndex 全经 `write-lock.ts` 互斥（owner=pid+随机 token、默认 15s 超时、**stale 回收以 owner pid 存活为准**——确认已死（signal 0→ESRCH）才 rename 抢占，活跃持有者永不抢（长 saveAll 持锁期间 mtime 不动但进程活着，凭 mtime 抢会双写）；无法确认（EPERM/内容不可读）保守不抢、等超时指引人工处置；release 前核 token 安全回收）；**只承诺同机本地 FS**，NFS 不在承诺范围
+- **崩溃恢复**：变异先落 journal（`.knowledge-journal.json`，两阶段意图）再动正本；下一次持锁者 replay 补齐（条目已写索引未写→补索引；删除半完成→补删除；tmp 残留→清理），replay 幂等；journal 损坏 fail-fast 不静默跳过
+- **index.json v2**：`{ schemaVersion: 2, generation, entries }`，generation 每次索引写 +1；旧数组格式读取兼容、写时迁移；**每次条目写仍整体重写 index.json**（#107/#134 一次写出口 + 下游 memo 缓存以 index.json stat 指纹作 generation 的失效契约都不变）；`detectDrift()` 报双侧漂移，`rebuildIndex()` 走同一变异锁、损坏索引现场也能重建（盘驱动枚举，generation 探测降级 0）
+- **可观测**：构造可选 `onWriteEvent` 钩子 + `getWriteStats()` 计数（锁等待/stale 恢复/journal 恢复/清理/rebuild）；不进 barrel 与包根公共面
+
 ## 三维分类体系 (AS-021)
 知识由三个正交维度定义：
 - **Topic** — 开放集，用 `tags: string[]` 描述
@@ -26,7 +34,8 @@
 - `KnowledgeIngest` — 知识摄取引擎（含 ingest gate）；`ingestEntry`/`ingestBatch` 返回判别联合 `IngestResult`（`accepted` 已落盘 / `rejected` 拒收未落盘 + `reasons`）；`validateEntry()` 摄入前单条校验（title/content/tags/type 四字段必查，maturity/layer 枚举字段缺省跳过以兼容 pre-ingest 调用方，返回 `IngestValidationIssue[]`，severity='high' 按阻断处理）。**ingestBatch 批量语义（D7）**：批首惰性各读一次 `readEntriesFromDisk`（共享去重视图基线）与 `readIndex`（虚拟序号/索引状态起点）；逐条 build→audit.validate→reject（不入视图）或 视图去重（磁盘基线+本批已接受终态的 overlay，批内重复语义与旧逐条路径一致）→merge（`computeMerge` 纯 helper 共用，merge 分支不做新条目 auto-fix）或 新建（auto-fix 折进终态；返回值仍是 pre-fix entry，store 中才是终态）；新建与 merge 的完整终态统一收入写计划，批尾一次 `saveAll`——全批只重写一次 index.json、整批预校验（任一脏枚举全批拒写、不制造已落盘假象）、批内同 id 按 saveAll 后写覆盖语义；自动 id 的虚拟序号以条目的 auto-fix 后 maturity 即时入列（archived/deprecated 不计序号，复刻旧逐条路径的批内碰撞口径）；空批零读写。`ingestEntry` 单条公共契约与写时序不变（save + 逐 fix update）
 - `KnowledgeAudit` — 7 维度质量审计**引擎**：构造收 `KnowledgeStore`（与 query / lifecycle / ingest 同形）+ 可选阈值形参（三个数值槽显式传 NaN/±Infinity/负数时构造期抛 `TypeError`（message 含槽名与实参），不放行到打分层静默关掉 short-content/stale-entry/promotion-blocked 三条判定；未传/显式 `undefined` 走缺省、显式 `0` 合法按 0 生效，harness#163）。职责只剩装配：取条目、经 store 取环境数据、把整批修复动作交 `store.applyAll()`。per-entry 规则记录带 `scope: 'active' | 'all'`（active = 不判定 archived 条目）；人口过滤由 `ruleDetail()` 统一执行，规则内禁止再写 `entry.maturity === 'archived'` 早返回。规则中文 label 正本在规则定义的 `label` 字段（harness#109，ADR-0002 定义即注册），`AUDIT_RULE_LABELS` 派生导出、与 `AuditRuleName` 编译期闭环，CLI 展示层直接消费、禁止另建 label 表
 - `audit-rules` / `audit-scoring` / `audit-dimensions`（**值面**不进导出面；类型面是例外——`AuditRuleName`/`AuditAction`/`AuditIssue`/`AuditReport`/`AuditOptions` 经 `index.ts` 再导出并上包根，ADR-0003 显式清单）— D1–D7 打分**纯模块组**（harness#134）：`audit-rules.ts` 规则数据表（detect 谓词 + label + 规则常量 + `AUDIT_RULE_LABELS`）、`audit-scoring.ts` 评分（`resolveThresholds()` / `scanEntries()` / `summarizeIssues()` / `calculateHealthScore()` 与阈值缺省常量）、`audit-dimensions.ts` 维度计算（`computeDimensions()` / `computeIncremental()` + `AuditReport`/`DimensionMetrics`/`AuditEnv`），全部零 fs——环境数据（消费统计、快照存活）由调用方经 store 取好喂入。审计判定的唯一正本在此，可脱离合建目录测试
-- `tree-walker`（包内，不进导出面）— 知识树排除口径单点（harness#134）：`isEntryFile()` / `isInfraDir()` / `INDEX_MD_FILE` / `SNAPSHOTS_DIR`，由 store 顶层扫描、index-generator 递归扫描两处共同消费
+- `tree-walker`（包内，不进导出面）— 知识树排除口径单点（harness#134）：`isEntryFile()` / `isInfraDir()` / `INDEX_MD_FILE` / `SNAPSHOTS_DIR` / `isInternalFile()`（ADR-0043：写锁/stale 锁残留/journal/`.tmp` 不是条目人口），由 store 顶层扫描、index-generator 递归扫描两处共同消费；**walker 排除与锁内清理是两个口径**（review 回修）：walker 侧任意 `.tmp` 都不算条目人口（保守排除），锁内清理只删本模块形状 `<target>.<pid>-<rand>.tmp`（`atomic-write` 的 `isAtomicTmpFile` 精确正本）——目录里别人的 `*.tmp` 不得替人删除
+- `atomic-write` / `write-lock`（包内，不进导出面）— ADR-0043 写路径加固两正本：`atomicWriteFileSync`（同目录 temp+fsync+rename + 尽力目录 fsync + tmp 清理）与 `acquireWriteLock`（owner/超时/stale 检测/安全回收）。store 全部变异的唯一外壳是私有 `mutate()`，新增写路径不得绕过（锁→观测→tmp 清理→journal 恢复→body）
 - `flywheel-metrics`（包内，不进导出面）— 知识飞轮指标唯一实现：`evaluateFlywheel(env)` 出 canonical 比例、`genuineRefs()` 出 synthetic 过滤口径，audit D6 / `knowledge stats` / `knowledge health` 三处共消费（ADR-0013）
 - `ColdStartImporter` — 冷启动知识导入
 

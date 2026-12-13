@@ -66,6 +66,29 @@ export interface CommandExecutionPolicy {
    * 缺省 = 真实 spawn 执行（超时杀进程组 + 流截断语义）。
    */
   execute: CommandExecutor;
+  /**
+   * 内部执行口（ADR-0045 Phase 3）：command_success 族专用——只看退出码，
+   * 输出只回带合并流的末尾 4KiB 末段（回归钉：2MiB 输出的成功命令必须判通过，
+   * 不被输出体量左右）。检查点 handler 不得绕过本口各自 spawn。
+   */
+  runForExitCode(command: string, cwd: string, timeoutMs?: number): Promise<CommandExitResult>;
+}
+
+/**
+ * command_success 内部执行口的返回形状（退出码判定 + 4KiB 末段输出契约）
+ */
+export interface CommandExitResult {
+  /**
+   * 退出码（被信号杀死/启动失败时为 1——命令没跑完就不算通过，
+   * 与旧 runForExitCode 口径一致）
+   */
+  code: number;
+  /** stdout/stderr 合并流的输出末段（至多 4KiB，trim 后回带） */
+  tail: string;
+  /** 是否超时被杀（到点杀整个进程组） */
+  timedOut: boolean;
+  /** spawn 启动错误文本（如 shell 不可用；命令从未启动时携带） */
+  spawnError?: string;
 }
 
 /**

@@ -177,6 +177,10 @@ describe('no_test_simplification', () => {
     const outcome = await evaluate(async () => {
       throw new Error('not a git repository');
     });
-    expect(outcome).toEqual({ skip: true, reason: 'staged diff 取证失败：not a git repository' });
+    expect(outcome).toEqual({
+      skip: true,
+      reason: 'staged diff 取证失败：not a git repository',
+      reasonCode: 'EvidenceMissing',
+    });
   });
 });

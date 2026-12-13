@@ -58,6 +58,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'collectConstraints',
   'collectProposalMaterial',
   'collectUsageByConstraint',
+  'createProjectHarness',
   'disableConstraint',
   'ensureHarnessConfig',
   'estimateTokens',
@@ -68,12 +69,14 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'getConstraintsMeta',
   'getCriticalArtifacts',
   'getEffectiveConstraints',
+  'getExecutablePolicy',
   'listRetiredConstraints',
   'normalizeCheckOutcome',
   'packProposal',
   'propagateConfig',
   'pruneTraceLogs',
   'reactivateConstraint',
+  'readConstraintCatalog',
   'readProjectTracesReport',
   'readRequiredDirs',
   'renderProposalMarkdown',
@@ -125,6 +128,18 @@ describe('公共导出清单（ADR-0003）', () => {
       ingestExternal: false,
       marker: '[External Source — verify before acting]',
     });
+  });
+
+  it('ADR-0044 统一事实层：ProjectHarness 与双视图经包根导出，RunFactory 刻意不进公共面', async () => {
+    const root = await import('../index');
+    expect(typeof root.createProjectHarness).toBe('function');
+    expect(typeof root.readConstraintCatalog).toBe('function');
+    expect(typeof root.getExecutablePolicy).toBe('function');
+    // RunFactory 是内部装配件（不进包根公共面、不依赖 CLI）
+    expect('createRunFactory' in root).toBe(false);
+    // 公共 Interface 仅两个执行入口
+    const harness = root.createProjectHarness({ projectPath: '/nonexistent' });
+    expect(Object.keys(harness).sort()).toEqual(['checkConstraints', 'validateCheckpoints']);
   });
 });
 

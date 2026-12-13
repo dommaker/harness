@@ -34,14 +34,19 @@ function listProductionTsFiles(dir: string): string[] {
 }
 
 describe('唯一生产装配入口（P1.1）', () => {
-  it('装配点唯一：checker 直建与 trace 接线只在 bootstrap/（白名单见下）', () => {
+  it('装配点唯一：checker 直建与 trace 接线只在 bootstrap/ 与 run-facts/（白名单见下）', () => {
     // 白名单（豁免理由随站点）：
     // - core/constraints/checker.ts：getInstance() 自构造未接线默认实例——公共兼容出口，
     //   只评估不写 trace，不是生产接线点
+    // - core/run-facts/run-factory.ts：ADR-0044 统一事实层的 RunFactory——checker 装配
+    //   的唯一合法第二站点（merged config/证据/观察面/命令策略/runId/policyHash 同一装配链），
+    //   不进包根公共面、不依赖 CLI；旧的 assembleConstraintChecker 单装配点口径随之演进为
+    //   「bootstrap 组合根面 + run-facts 执行面」两个白名站点
     // - monitoring/：TraceCollector 的本体实现就在这一层
     // - pretool-use-hook.ts：provider PreToolUse 执法脚本的独立组合根（ADR-0031），
     //   与 check/report 的 checker 接线不是同一件事
     const SELF_CONSTRUCT = path.join(SRC_DIR, 'core', 'constraints', 'checker.ts');
+    const RUN_FACTORY = path.join(SRC_DIR, 'core', 'run-facts', 'run-factory.ts');
     const MONITORING_DIR = path.join(SRC_DIR, 'monitoring') + path.sep;
     const PRETOOL_HOOK = path.join(SRC_DIR, 'pretool-use-hook.ts');
     const offenders: string[] = [];
@@ -53,7 +58,7 @@ describe('唯一生产装配入口（P1.1）', () => {
       if (/new\s+ConstraintChecker\s*\(\s*new\s+TraceCollector\s*\(/.test(source)) {
         offenders.push(`${rel}: trace 接线对`);
       }
-      if (/new\s+ConstraintChecker\s*\(/.test(source) && file !== SELF_CONSTRUCT) {
+      if (/new\s+ConstraintChecker\s*\(/.test(source) && file !== SELF_CONSTRUCT && file !== RUN_FACTORY) {
         offenders.push(`${rel}: new ConstraintChecker`);
       }
       if (
@@ -67,11 +72,16 @@ describe('唯一生产装配入口（P1.1）', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('check.ts 与 report.ts 经唯一装配函数取 checker', () => {
+  it('check.ts 与 report.ts 经统一事实层执行（RunFactory + runConstraintChecks），trace 记录器经 bootstrap 取', () => {
+    // ADR-0044：CLI 不再直调 assembleConstraintChecker——执行统一走 run-facts
+    // 装配链；trace 收集器构造面保持 bootstrap/createTraceRecorder（#139 锚根不破例）
     for (const name of ['cli/commands/check.ts', 'cli/commands/report.ts']) {
       const source = fs.readFileSync(path.join(SRC_DIR, name), 'utf-8');
-      expect(source).toMatch(/assembleConstraintChecker\s*\(/);
+      expect(source).toMatch(/createRunFactory\s*\(/);
+      expect(source).toMatch(/runConstraintChecks/);
+      expect(source).toMatch(/createTraceRecorder/);
       expect(source).toMatch(/from\s+'[^']*bootstrap'/);
+      expect(source).not.toMatch(/new\s+TraceCollector\s*\(/);
     }
   });
 

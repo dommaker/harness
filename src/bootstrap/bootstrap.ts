@@ -26,7 +26,7 @@
  * CLI check/report 与 bootstrapHarness 共用，接线只写一次。
  */
 
-import { ConstraintChecker } from '../core/constraints/checker';
+import { ConstraintChecker, type TraceRecorder } from '../core/constraints/checker';
 import { SessionManager } from '../context/session-manager';
 import { ProjectConfigLoader } from '../core/project-config-loader';
 import { TraceCollector } from '../monitoring/traces';
@@ -85,6 +85,16 @@ export function assembleConstraintChecker(
   commandPolicy?: CommandExecutionPolicy
 ): ConstraintChecker {
   return new ConstraintChecker(new TraceCollector({ projectPath }), commandPolicy);
+}
+
+/**
+ * trace 记录器锚根构造（#139；ADR-0044 收口 RunFactory 后的唯一收集器构造面）
+ *
+ * CLI check/report 经 RunFactory 注入 traceRecorder 时从这里取——`new TraceCollector`
+ * 的构造面保持只在 bootstrap/ 与 monitoring/（P1.1 源形状闸不破例）。
+ */
+export function createTraceRecorder(projectPath: string): TraceRecorder {
+  return new TraceCollector({ projectPath });
 }
 
 /**

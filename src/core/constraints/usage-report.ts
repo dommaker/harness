@@ -14,25 +14,46 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Constraint } from '../../types/constraint';
 import type { ExecutionTrace } from '../../types/trace';
-import { DEFAULT_TRACE_FILE } from '../../types/trace';
+import { DEFAULT_TRACE_FILE, normalizeTraceOutcome, traceSchemaVersion } from '../../types/trace';
 import { readJsonl } from '../../utils/jsonl';
 import { getEffectiveConstraints, lintEffectiveConfig } from '../effective-constraints';
 import type { EffectiveConfigLint } from '../effective-constraints';
 
 /**
  * 单条 check 约束的使用统计
+ *
+ * 分类口径（ADR-0046）：trace 行先经 normalizeTraceOutcome 归一到五轴再计数——
+ * v1 历史行（result + 可选 reasonCode）与 v2 行（execution/finding）混合文件
+ * 得到同一套数字。
  */
 export interface ConstraintUsageStats {
   id: string;
   severity: Constraint['severity'];
 
-  /** trace 总行数（含 skip） */
+  /** trace 总行数（含全部 skip 类） */
   total: number;
   pass: number;
   fail: number;
+  /**
+   * 非 pass/fail 总行数（兼容字段 = notApplicable + unknown + notRun + failed；
+   * v1 数据上逐条等价于旧「result='skip' 行数」）
+   */
   skip: number;
 
-  /** 实际评估次数（total - skip；skip 未评估不计入，与 TraceAnalyzer 一致） */
+  // ── 五轴分类计数（ADR-0046，分开统计）──
+  /** 约定未采用（not_applicable 组——无对象可评，不进 evaluated） */
+  notApplicable: number;
+  /** 没查成/无法判定（unknown 组——进集成健康；evaluated=0 时排除 unevaluable 候选） */
+  unknown: number;
+  /** 策略未执行（not_run 组——不进 evaluated） */
+  notRun: number;
+  /** 工具/配置故障（failed 组——进集成健康；evaluated=0 时排除 unevaluable 候选） */
+  failed: number;
+
+  /**
+   * 实际评估次数（pass + fail + unknown；ADR-0046——not_applicable/not_run/
+   * failed/历史裸 skip 不进分母。v1 纯数据上 = total - skip，与旧口径一致）
+   */
   evaluated: number;
 
   /** 失败率（fail / evaluated；evaluated=0 时为 0） */
@@ -41,6 +62,36 @@ export interface ConstraintUsageStats {
   /** 首次/最近触发时间（Unix ms）；无 trace 时为 undefined */
   firstAt?: number;
   lastAt?: number;
+}
+
+/**
+ * 集成健康条目（ADR-0046；review 回修收窄）
+ *
+ * 「没查成」（unknown）与「工具/配置故障」（failed）的归属面：**修复接线**。
+ * unknown/failed 只排除 unevaluable 退休候选（evaluated=0 时才判 unevaluable，
+ * 有 unknown/failed 即不判）；有评估数据支撑的高噪/零拦截诊断不受屏蔽——
+ * 接线修好后这些规则照样接受治理统计审判。
+ */
+export interface IntegrationHealthEntry {
+  id: string;
+  unknown: number;
+  failed: number;
+  notRun: number;
+  /** reasonCode 分布（机器可读，定位该补哪种接线） */
+  reasonCodes: Record<string, number>;
+}
+
+/**
+ * trace 基线（ADR-0046：新旧按 schemaVersion/source 分开）
+ *
+ * 计数口径 = 合法 trace 行（坏行走 skippedLines 面）。traceBytes 是 trace 文件
+ * 真实字节数（statSync）；写入延迟不在本面——那是写入进程内 TraceCollector
+ * getWriteStats() 的统计，读侧进程拿不到是真实采集边界（absent，非 0）。
+ */
+export interface TraceBaselines {
+  bySchemaVersion: { v1: number; v2: number };
+  bySource: Record<string, number>;
+  traceBytes: number;
 }
 
 /**
@@ -140,6 +191,17 @@ export interface ConstraintsUsageReport {
   stats: ConstraintUsageStats[];
   /** 退役候选诊断（按 zero_trigger → unevaluable → high_noise → zero_intercept 排序） */
   candidates: RetireCandidate[];
+  /**
+   * 集成健康清单（ADR-0046）：unknown/failed/notRun > 0 的约束——修复接线归属面。
+   * unknown/failed 只排除 unevaluable 候选（evaluated=0 不判）；有数据支撑的
+   * high_noise/zero_intercept 诊断照跑
+   */
+  integrationHealth: IntegrationHealthEntry[];
+  /**
+   * trace 基线（ADR-0046）：新旧行按 schemaVersion 分开、按调用来源分开，
+   * 附 trace 文件真实字节数——`--json-output` / `--export` 的机器可读基线面
+   */
+  traceBaselines: TraceBaselines;
   /** 零拦截观察名单（进 report 但不进退役候选；期满且样本足才转候选） */
   watchlist: WatchlistEntry[];
   /**
@@ -176,42 +238,98 @@ export function readProjectTracesReport(projectRoot: string): { traces: Executio
 
 /**
  * 按约束聚合 trace 统计（Map: constraintId → 计数）
+ *
+ * 行分类经 normalizeTraceOutcome（ADR-0046）：v2 行用 execution/finding，
+ * v1 行按 result + reasonCode 映射——pass/fail 原样；故障组 → failed；
+ * not_run 组 → notRun；unknown 组 → unknown；裸 skip/ConventionAbsent →
+ * notApplicable。evaluated 分母 = pass + fail + unknown。
  */
+interface UsageAgg {
+  total: number; pass: number; fail: number;
+  notApplicable: number; unknown: number; notRun: number; failed: number;
+  firstAt?: number; lastAt?: number;
+}
+
 export function collectUsageByConstraint(
   traces: ExecutionTrace[]
-): Map<string, Omit<ConstraintUsageStats, 'id' | 'severity' | 'evaluated' | 'failRate'>> {
-  const map = new Map<string, { total: number; pass: number; fail: number; skip: number; firstAt?: number; lastAt?: number }>();
+): Map<string, Omit<ConstraintUsageStats, 'id' | 'severity' | 'skip' | 'evaluated' | 'failRate'>> {
+  const map = new Map<string, UsageAgg>();
   for (const t of traces) {
     let agg = map.get(t.constraintId);
     if (!agg) {
-      agg = { total: 0, pass: 0, fail: 0, skip: 0 };
+      agg = { total: 0, pass: 0, fail: 0, notApplicable: 0, unknown: 0, notRun: 0, failed: 0 };
       map.set(t.constraintId, agg);
     }
     agg.total++;
-    if (t.result === 'pass') agg.pass++;
-    else if (t.result === 'fail') agg.fail++;
-    else if (t.result === 'skip') agg.skip++;
+    const n = normalizeTraceOutcome(t);
+    if (n.execution === 'completed') {
+      if (n.finding === 'pass') agg.pass++;
+      else if (n.finding === 'fail') agg.fail++;
+      else if (n.finding === 'unknown') agg.unknown++;
+      else agg.notApplicable++;
+    } else if (n.execution === 'not_run') {
+      agg.notRun++;
+    } else {
+      agg.failed++;
+    }
     if (agg.firstAt === undefined || t.timestamp < agg.firstAt) agg.firstAt = t.timestamp;
     if (agg.lastAt === undefined || t.timestamp > agg.lastAt) agg.lastAt = t.timestamp;
   }
   return map;
 }
 
-function toStats(id: string, severity: Constraint['severity'], agg: { total: number; pass: number; fail: number; skip: number; firstAt?: number; lastAt?: number } | undefined): ConstraintUsageStats {
-  const a = agg ?? { total: 0, pass: 0, fail: 0, skip: 0 };
-  const evaluated = a.total - a.skip;
+function toStats(id: string, severity: Constraint['severity'], agg: UsageAgg | undefined): ConstraintUsageStats {
+  const a = agg ?? { total: 0, pass: 0, fail: 0, notApplicable: 0, unknown: 0, notRun: 0, failed: 0 };
+  const skip = a.total - a.pass - a.fail;
+  const evaluated = a.pass + a.fail + a.unknown;
   return {
     id,
     severity,
     total: a.total,
     pass: a.pass,
     fail: a.fail,
-    skip: a.skip,
+    skip,
+    notApplicable: a.notApplicable,
+    unknown: a.unknown,
+    notRun: a.notRun,
+    failed: a.failed,
     evaluated,
     failRate: evaluated > 0 ? a.fail / evaluated : 0,
     firstAt: a.firstAt,
     lastAt: a.lastAt,
   };
+}
+
+/**
+ * 从统计表提取集成健康条目（ADR-0046）
+ *
+ * unknown（没查成）/ failed（工具故障）/ notRun（策略未执行）> 0 的约束进本清单；
+ * reasonCodes 分布来自 trace 行（含 v1 行携带的 reasonCode）。
+ */
+function buildIntegrationHealth(
+  stats: ConstraintUsageStats[],
+  traces: ExecutionTrace[]
+): IntegrationHealthEntry[] {
+  const byId = new Map(stats.map(s => [s.id, s]));
+  const healthById = new Map<string, IntegrationHealthEntry>();
+  for (const t of traces) {
+    const s = byId.get(t.constraintId);
+    if (!s || (s.unknown === 0 && s.failed === 0 && s.notRun === 0)) continue;
+    let entry = healthById.get(t.constraintId);
+    if (!entry) {
+      entry = { id: t.constraintId, unknown: 0, failed: 0, notRun: 0, reasonCodes: {} };
+      healthById.set(t.constraintId, entry);
+    }
+    const n = normalizeTraceOutcome(t);
+    if (n.execution === 'completed' && n.finding === 'unknown') entry.unknown++;
+    else if (n.execution === 'failed') entry.failed++;
+    else if (n.execution === 'not_run') entry.notRun++;
+    if (n.reasonCode) {
+      entry.reasonCodes[n.reasonCode] = (entry.reasonCodes[n.reasonCode] ?? 0) + 1;
+    }
+  }
+  // 生效集内零 trace 的约束不进清单（无信号可报）；按 id 稳定排序
+  return [...healthById.values()].sort((x, y) => x.id.localeCompare(y.id));
 }
 
 /** 诊断完整产物（candidates + watchlist + 待写回的状态） */
@@ -253,16 +371,25 @@ function diagnose(
       continue;
     }
 
-    if (s.skip === s.total) {
-      // harness#183 起无 flag 型约束：全 skip = 约定未采用（存在性探测未命中）或证据不可用
-      candidates.push({
-        id: s.id,
-        kind: 'unevaluable',
-        stats: s,
-        reason: `不可评估：全部 ${s.total} 次均为 skip（约定未采用或证据不可用）`,
-      });
+    // 退休反证（ADR-0046）：evaluated=0 且存在 unknown/failed/notRun 的约束——
+    // 「最需要补接线」的规则——不进 unevaluable 候选，归集成健康面（下方 continue）。
+    // 只有全部 trace 都是 not_applicable/历史裸 skip（约定未采用组）时才维持
+    // unevaluable 候选（v1 全 skip 文件行为不变）。
+    if (s.total > 0 && s.evaluated === 0) {
+      if (s.unknown === 0 && s.failed === 0 && s.notRun === 0) {
+        candidates.push({
+          id: s.id,
+          kind: 'unevaluable',
+          stats: s,
+          reason: `不可评估：全部 ${s.total} 次均为约定未采用（not_applicable）或历史 skip`,
+        });
+      }
       continue;
     }
+
+    // unknown/failed 不再整体屏蔽后续诊断（review 回修）：它们只在上方
+    // evaluated=0 时排除 unevaluable 候选；有评估数据支撑时 high_noise /
+    // zero_intercept 照判——接线故障修复后规则仍接受治理统计审判。
 
     if (s.failRate > t.highNoiseFailRate && s.evaluated >= t.highNoiseMinEvaluated) {
       candidates.push({
@@ -330,11 +457,23 @@ export function buildConstraintsUsageReport(
   const outcome = diagnose(stats, t, watch);
   const lint = lintEffectiveConfig(projectRoot);
 
+  // trace 基线（ADR-0046）：新旧行按 schemaVersion 分开、按调用来源分开
+  const bySchemaVersion = { v1: 0, v2: 0 };
+  const bySource: Record<string, number> = {};
+  for (const tr of traces) {
+    bySchemaVersion[traceSchemaVersion(tr)]++;
+    const src = tr.source ?? 'unknown';
+    bySource[src] = (bySource[src] ?? 0) + 1;
+  }
+  const traceBytes = fs.existsSync(tracePath) ? fs.statSync(tracePath).size : 0;
+
   return {
     stats,
     candidates: outcome.candidates,
     watchlist: outcome.watchlist,
     nextWatchlist: outcome.nextWatchlist,
+    integrationHealth: buildIntegrationHealth(stats, traces),
+    traceBaselines: { bySchemaVersion, bySource, traceBytes },
     lint,
     traceFileExists: fs.existsSync(tracePath),
     skippedLines,

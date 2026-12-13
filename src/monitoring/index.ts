@@ -9,3 +9,4 @@
 
 export { TraceCollector, pruneTraceLogs } from './traces';
 export { TraceAnalyzer } from './trace-analyzer';
+export { recordGovernanceEvent, readGovernanceEvents } from './governance-events';

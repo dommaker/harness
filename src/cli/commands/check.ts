@@ -10,19 +10,20 @@
 
 import chalk from 'chalk';
 import * as path from 'path';
-import { assembleConstraintChecker } from '../../bootstrap';
+import { createRunFactory } from '../../core/run-facts/run-factory';
+import { runConstraintChecks } from '../../core/run-facts/constraint-run';
+import { createTraceRecorder } from '../../bootstrap';
 import { CONSTRAINTS } from '../../core/constraints/definitions';
-import { getMergedConstraintsConfig } from '../../core/effective-constraints';
 import {
-  createCommandExecutionPolicy,
   formatCommandPlan,
   planCommandsFromConstraints,
 } from '../../core/command-execution-policy';
 import { buildConstraintContext } from '../../core/constraints/context-builder';
-import { createGitEvidence, type GitEvidence } from '../../core/constraints/git-evidence';
-import { createRunEnv, type RunEnv } from '../../core/constraints/run-env';
+import type { GitEvidence } from '../../core/constraints/git-evidence';
+import type { RunEnv } from '../../core/constraints/run-env';
 import { readJsonl } from '../../utils/jsonl';
 import { DEFAULT_TRACE_FILE, type ExecutionTrace } from '../../types/trace';
+import { FAILURE_REASON_CODES } from '../../types/run-facts';
 import { ConstraintViolationError, type ConstraintResult, type ConstraintTrigger } from '../../types/constraint';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
 import { fileStateIO, type StateIO } from '../state-io';
@@ -99,16 +100,24 @@ export async function check(
 
   try {
     const projectPath = options.projectPath || process.cwd();
-    // 一次 run 一份证据与观察面（#87 / ADR-0023）：入口构造，沿生效集、context、checker 向下传
-    const evidence = options.evidence ?? createGitEvidence(projectPath);
-    const runEnv = options.runEnv ?? createRunEnv(projectPath);
+    // 一次 run 一份证据与观察面（#87 / ADR-0023）：统一经 RunFactory 装配——
+    // merged config / GitEvidence / RunEnv / command policy / trace / runId / policyHash
+    // 与包根快捷函数、ProjectHarness 同一装配链（ADR-0044：入口装配分叉收口）
+    const factory = createRunFactory({
+      projectPath,
+      readOnly: options.readOnly,
+      source: 'cli',
+      traceRecorder: createTraceRecorder(projectPath),
+    });
+    const run = factory.startRun({ preset: options.preset });
+    // 注入缝（#87 / ADR-0023 测试替身）：调用方传了证据/观察面即替换本 run 的装配件，
+    // 一次 run 内 context-builder 与 checker 层仍共用同一实例
+    const evidence = options.evidence ?? run.evidence;
+    const runEnv = options.runEnv ?? run.runEnv;
+    const effectiveRun = options.evidence || options.runEnv ? { ...run, evidence, runEnv } : run;
+    const merged = run.merged;
     const stateIO = options.stateIO ?? fileStateIO(projectPath);
 
-    // 生效约束集：内置 → preset → config.yml 禁用。
-    // --preset 仅在没有项目自定义配置时覆盖 config.yml 的 preset（工单 23 语义：
-    // 项目自定义配置优先于 CLI 预设），优先级规则收在 getMergedConstraintsConfig 一处。
-    // CLI 不给 -p 缺省值：没传 = 尊重 config.yml（ADR-0023 步骤 4.5，缺省值曾让两者不可区分）
-    const merged = getMergedConstraintsConfig(runEnv, { preset: options.preset });
     if (merged.disabled.length > 0) {
       log(io, chalk.gray(`已禁用约束: ${merged.disabled.join(', ')}`));
     }
@@ -148,14 +157,10 @@ export async function check(
     }
     log(io, chalk.gray(`触发条件: ${[context.operation, ...(context.extraTriggers ?? [])].join(', ')}`));
 
-    // 执行约束检查（per-request 传 customConfig，避免单例状态污染；证据同 run 同源）
-    // checker 经唯一装配函数取（P1.1）：trace 接线只写一次，收集器锚根构造
-    // （#139：不传 projectPath 时 trace 会落进调用方 cwd，B 侧读不到）
-    // commandPolicy（D3）：本 run 的统一执行策略，read-only 下 exec 模板 checker
-    // 三态跳过声明命令；缺省 = 默认执行
-    const policy = createCommandExecutionPolicy({ readOnly: options.readOnly });
-    const checker = assembleConstraintChecker(projectPath, policy);
-    const result = await checker.checkConstraints(context, merged, evidence, runEnv);
+    // 执行约束检查（统一事实层：block 模式首个 error 级查实违规即抛
+    // ConstraintViolationError——#119 契约不动；checker 崩溃已在执行体内隔离为
+    // 故障结果，不以此处的异常路径表达）
+    const { result } = await runConstraintChecks(effectiveRun, { context, mode: 'block' });
 
     // 输出结果
     log(io);
@@ -166,10 +171,32 @@ export async function check(
       ...result.warnings,
     ].filter(r => r.skipped);
 
+    // required（error 级）项「没查成」（unknown/not_run，非约定未采用）：
+    // 不产出「已检查」结论（ADR-0044 假绿修复——与 read-only 策略跳过同防线）
+    const unevaluatedRequired = result.errors.filter(
+      r => r.skipped && r.reasonCode && r.reasonCode !== 'ConventionAbsent'
+    );
+
     // severity='error'（违规即阻断）
     const evaluatedErrors = result.errors.filter(r => !r.skipped);
-    const errorViolations = evaluatedErrors.filter(r => !r.satisfied);
-    if (errorViolations.length === 0 && evaluatedErrors.length > 0) {
+    // 工具/配置故障（FAILURE_REASON_CODES 组：CheckerException/ConfigInvalid/
+    // CheckerUnregistered/CommandSpawnFailed/CommandTimedOut）：执行通道坏，不是
+    // 查实违规——block 模式下 checker 不抛错、全量跑完，这里按 executionSuccessful=
+    // false 映射失败退出（ADR-0044），绝不产出「已检查」结论
+    const isFault = (r: ConstraintResult) =>
+      r.reasonCode !== undefined && FAILURE_REASON_CODES.includes(r.reasonCode);
+    const faultResults = evaluatedErrors.filter(isFault);
+    const errorViolations = evaluatedErrors.filter(r => !r.satisfied && !isFault(r));
+    // warning 级同款拆分：checker 崩溃不是「约束警告」违规（review 回修）——
+    // 单独列示为检查器故障；不告警计数、不改退出码（warning 不阻断语义不变）
+    const warningFaults = result.warnings.filter(r => !r.skipped && isFault(r));
+    const warningViolations = result.warnings.filter(r => !r.satisfied && !r.skipped && !isFault(r));
+
+    // 各段只打印、不早退（review 回修）：故障/未评估/违规同存时诊断全量可见，
+    // 末尾按优先级（违规 > 未评估 > 故障，沿旧早退序）统一映射 kind
+    let failReason: string | undefined;
+
+    if (errorViolations.length === 0 && evaluatedErrors.length > 0 && unevaluatedRequired.length === 0 && faultResults.length === 0) {
       log(io, chalk.green(`✅ error 级约束: 全部通过 (${evaluatedErrors.length} 条)`));
     } else if (errorViolations.length > 0) {
       log(io, chalk.red(`❌ error 级约束违规: ${errorViolations.length} 条`));
@@ -182,23 +209,20 @@ export async function check(
       });
       log(io);
       log(io, chalk.red('🛑 error 级约束检查失败，请修复后再提交'));
-      return {
-        kind: 'fail',
-        reason: `error-severity constraint violated: ${errorViolations.map(r => r.constraint?.id ?? 'unknown').join(', ')}`,
-      };
+      failReason ??= `error-severity constraint violated: ${errorViolations.map(r => r.constraint?.id ?? 'unknown').join(', ')}`;
     }
 
-    // severity='warning'（告警不阻断）
-    if (result.warningCount > 0) {
-      log(io, chalk.yellow(`⚠️  warning 级约束警告: ${result.warningCount} 条`));
-      result.warnings.filter(r => !r.satisfied).forEach(r => {
+    // severity='warning'（告警不阻断；故障行不在此列——见下方检查器故障段）
+    if (warningViolations.length > 0) {
+      log(io, chalk.yellow(`⚠️  warning 级约束警告: ${warningViolations.length} 条`));
+      warningViolations.forEach(r => {
         if (r.constraint) {
           log(io, chalk.yellow(`   - ${r.constraint.id}: ${r.constraint.message}`));
           logEvidence(io, r, 'yellow');
         }
       });
     } else if (result.warnings.length > 0) {
-      const evaluatedWarnings = result.warnings.filter(r => !r.skipped);
+      const evaluatedWarnings = result.warnings.filter(r => !r.skipped && !isFault(r));
       const passedWarnings = evaluatedWarnings.filter(r => r.satisfied).length;
       log(io, chalk.green(`✅ warning 级约束: ${passedWarnings}/${evaluatedWarnings.length} 通过`));
     }
@@ -236,6 +260,43 @@ export async function check(
       }
     }
 
+    // error 级「没查成」（ADR-0044）：证据未接线/取证失败等 unknown 与 not_run
+    // 不阻断在 throw 上（没有查实违规），但绝不产出「已检查」结论
+    if (unevaluatedRequired.length > 0) {
+      log(io);
+      log(io, chalk.red(`⏭️ error 级约束未评估: ${unevaluatedRequired.length} 条（不产出「已检查」结论）`));
+      unevaluatedRequired.forEach(r => {
+        log(io, chalk.gray(`   - ${r.id}${r.skipReason ? `：${r.skipReason}` : ''}`));
+      });
+      failReason ??= `required constraints unevaluated: ${unevaluatedRequired.map(r => r.id).join(', ')}`;
+    }
+
+    // 检查器故障收尾（ADR-0044）：executionSuccessful=false 的表达——没有查实
+    // 违规，但检查环境坏了，结果不可信；故障单列（非「违规/警告」措辞），
+    // 不打「✅ 约束检查通过」。error 级故障映射失败退出；warning 级故障只列示
+    // （warning 不阻断语义不变）
+    if (faultResults.length > 0) {
+      log(io);
+      log(io, chalk.red(`❌ error 级检查器故障: ${faultResults.length} 条（工具/配置故障，非违规）`));
+      faultResults.forEach(r => {
+        log(io, chalk.red(`   - ${r.id}${r.error ? `：${r.error}` : ''}`));
+      });
+      log(io);
+      log(io, chalk.red('🛑 检查未完整执行（executionSuccessful=false），请修复检查环境'));
+      failReason ??= `error-severity checker tool failure: ${faultResults.map(r => r.id).join(', ')}`;
+    }
+    if (warningFaults.length > 0) {
+      log(io);
+      log(io, chalk.yellow(`⚠️  warning 级检查器故障: ${warningFaults.length} 条（工具/配置故障，非警告违规）`));
+      warningFaults.forEach(r => {
+        log(io, chalk.yellow(`   - ${r.id}${r.error ? `：${r.error}` : ''}`));
+      });
+    }
+
+    if (failReason !== undefined) {
+      return { kind: 'fail', reason: failReason };
+    }
+
     log(io);
     log(io, chalk.green('✅ 约束检查通过'));
 
@@ -255,6 +316,14 @@ export async function check(
     if (error instanceof ConstraintViolationError) {
       log(io);
       log(io, chalk.red(`❌ 约束检查异常: ${error.message}`));
+      // block 抛错前已完成的检查器故障不随异常路径丢失（review 回修）——
+      // 违规阻断时故障明细仍全量可见
+      if (error.faults.length > 0) {
+        log(io, chalk.red(`❌ error 级检查器故障: ${error.faults.length} 条（工具/配置故障，非违规）`));
+        error.faults.forEach(r => {
+          log(io, chalk.red(`   - ${r.id}${r.error ? `：${r.error}` : ''}`));
+        });
+      }
       return { kind: 'fail', reason: `check error: ${error.message}` };
     }
     throw error;

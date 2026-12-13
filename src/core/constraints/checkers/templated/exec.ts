@@ -64,7 +64,7 @@ export const execScript: TemplatedCheckerFactory = {
         // read-only：不执行项目声明命令，三态 skipped（不计 pass/fail，不假绿）
         const policy = env.commandPolicy;
         if (policy?.readOnly) {
-          return { skip: true, reason: policy.skipReason(command) };
+          return { skip: true, reason: policy.skipReason(command), reasonCode: 'ReadOnlyPolicy' };
         }
         const result = await (policy ? policy.execute : runShellCommand)(command, env.projectPath, timeoutMs);
         if (!result.timedOut && !result.spawnError && result.code === 0) return true;

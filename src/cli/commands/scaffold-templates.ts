@@ -325,8 +325,11 @@ export const DEFAULT_CHECKPOINTS: Checkpoint[] = [
   },
 ];
 
-/** 检查点文件的相对路径约定（validate 的缺省读取面与 init 的落盘面同一处） */
-export const DEFAULT_CHECKPOINT_FILE = '.harness/checkpoints.yml';
+/**
+ * 检查点文件的相对路径约定（validate 的缺省读取面与 init 的落盘面同一处）。
+ * 正本住 core/run-facts/checkpoint-run（ADR-0044：加载链归统一事实层），此处 re-export。
+ */
+export { DEFAULT_CHECKPOINTS_FILE as DEFAULT_CHECKPOINT_FILE } from '../../core/run-facts/checkpoint-run';
 
 /** checkpoints.yml 正文 */
 export function renderCheckpoints(): string {

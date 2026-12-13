@@ -56,7 +56,8 @@ function findDeadCapabilityEntries(env: CheckEnv): string[] {
  *
  * 判定信号（任一命中即视为采用了文档新鲜度约定）：
  * - 配置了 governance.doc_freshness.checks
- * - 配置了 governance.context_files 且约定有效（enabled + 非空 required_dirs）
+ * - 配置了 governance.context_files 且 enabled（含 enabled-empty：约定已立是
+ *   采用信号，目标为空在评估段按配置故障 ConfigInvalid 上报，不在此吞成未采用）
  * - 项目根存在 CAPABILITIES.md
  * - 项目根存在 CHANGELOG.md / CHANGELOG
  *
@@ -74,7 +75,8 @@ function hasFreshnessTargets(env: CheckEnv): boolean {
     return true;
   }
 
-  return resolveContextFiles(env).state === 'enabled';
+  const contextFiles = resolveContextFiles(env);
+  return contextFiles.state === 'enabled' || contextFiles.state === 'enabled-empty';
 }
 
 export const docsFreshness: ConstraintCheck = {
@@ -87,6 +89,7 @@ export const docsFreshness: ConstraintCheck = {
       return {
         skip: true,
         reason: '项目未采用文档新鲜度约定（无 CAPABILITIES.md / CHANGELOG / freshness 配置）',
+        reasonCode: 'ConventionAbsent',
       };
     }
 
@@ -118,10 +121,17 @@ export const docsFreshness: ConstraintCheck = {
       const freshnessConfig = getGovernanceConfig(env)?.doc_freshness;
 
       // context_files 三态统一口径（工单 84）：约定已立但无目标（enabled 但
-      // required_dirs 缺失/空）→ skip，与 context_doc_sync 同构；不再静默放行
+      // required_dirs 缺失/空）→ 配置故障（ConfigInvalid，故障组）——约定已启用
+      // 是使用者意图的显式表达，目标为空是配置坏，不是「约定未采用」；事实层
+      // 映射 execution='failed'（executionSuccessful=false），进集成健康修复面，
+      // 永不进 ConventionAbsent 的 not_applicable 桶
       const contextFiles = resolveContextFiles(env);
       if (contextFiles.state === 'enabled-empty') {
-        return { skip: true, reason: 'context_files 约定已启用但 required_dirs 为空' };
+        return {
+          skip: true,
+          reason: 'context_files 约定已启用但 required_dirs 为空（配置故障）',
+          reasonCode: 'ConfigInvalid',
+        };
       }
       const requiredDirs = contextFiles.state === 'enabled' ? contextFiles.dirs : undefined;
 

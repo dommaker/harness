@@ -124,7 +124,7 @@ describe('context_files 三态对照 — context_doc_sync vs docs_freshness（�
 });
 
 describe('docs_freshness 评估段 skip 行为变更（工单 84：约定已立但无目标不再静默放行）', () => {
-  it('doc_freshness.checks 已配 + enabled 但 required_dirs 缺失 → skip（原为 true）', async () => {
+  it('doc_freshness.checks 已配 + enabled 但 required_dirs 缺失 → ConfigInvalid skip', async () => {
     const dir = setupDir('checks-plus-empty', {
       configYml:
         'governance:\n  doc_freshness:\n    checks:\n      - type: changelog_version\n  context_files:\n    enabled: true\n',
@@ -132,9 +132,12 @@ describe('docs_freshness 评估段 skip 行为变更（工单 84：约定已立�
     const outcome = normalizeCheckOutcome(await evalDocsFreshness(dir));
     expect(outcome.skipped).toBe(true);
     expect(outcome.skipReason).toContain('required_dirs 为空');
+    // 配置故障（故障组），不是 ConventionAbsent：事实层 execution='failed'，
+    // 进集成健康修复面（review 回修）
+    expect(outcome.reasonCode).toBe('ConfigInvalid');
   });
 
-  it('enabled 但空 + CAPABILITIES.md 健康 → skip（原为 true）', async () => {
+  it('enabled 但空 + CAPABILITIES.md 健康 → ConfigInvalid skip', async () => {
     const dir = setupDir('caps-healthy', {
       configYml: CTX_FILES(true),
       files: ['src/module.ts'],
@@ -143,6 +146,14 @@ describe('docs_freshness 评估段 skip 行为变更（工单 84：约定已立�
     const outcome = normalizeCheckOutcome(await evalDocsFreshness(dir));
     expect(outcome.skipped).toBe(true);
     expect(outcome.skipReason).toContain('required_dirs 为空');
+    expect(outcome.reasonCode).toBe('ConfigInvalid');
+  });
+
+  it('enabled 但空且无其他 freshness 目标 → 仍是 ConfigInvalid（存在性探测不因 enabled-empty 吞成未采用）', async () => {
+    const dir = setupDir('only-enabled-empty', { configYml: CTX_FILES(true) });
+    const outcome = normalizeCheckOutcome(await evalDocsFreshness(dir));
+    expect(outcome.skipped).toBe(true);
+    expect(outcome.reasonCode).toBe('ConfigInvalid');
   });
 
   it('enabled 但空 + CAPABILITIES.md 幽灵条目 → 仍 fail（Step 1 文件表判定不因 context_files 受影响）', async () => {

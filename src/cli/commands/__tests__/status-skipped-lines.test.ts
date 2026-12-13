@@ -6,6 +6,9 @@
  *    改口径属行为变更，#100 明确不做。
  * 2. 坏行数是一条**新增的独立提示**，走 stderr（CLI 侧契约：诊断信息进 stderr，
  *    与 #96 `failure list` 同一去向），stdout 报告体不受污染。
+ * 3. （ADR-0046）`记录数` 行下新增的 trace 基线行（字节数）随文件实况变化——
+ *    不属于 #100 冻结的「既有输出」，比对时归一化剔除；v1/v2 计数与来源分布
+ *    只计合法记录，坏行与否不变。
  *
  * 用真实临时工程根（不 mock fs），才能对账真实文件行数。
  */
@@ -43,7 +46,14 @@ describe('harness status 坏行提示（harness#100）', () => {
     // 原始行数口径：两者都显示 3 条（改前即 records.length + skippedLines）
     expect(cleanIo.outText()).toContain('记录数: 3 条');
     expect(dirtyIo.outText()).toContain('记录数: 3 条');
-    expect(dirtyIo.outText()).toBe(cleanIo.outText());
+    // ADR-0046：trace 基线行（含字节数）随文件实况变化，比对时归一化；
+    // 其余既有输出在坏行与否间逐字节一致
+    const stripBaseline = (s: string) =>
+      s.split('\n').filter(l => !l.startsWith('trace: ')).join('\n');
+    expect(stripBaseline(dirtyIo.outText())).toBe(stripBaseline(cleanIo.outText()));
+    // 基线行只计合法记录：dirty 2 条合法（坏行无版本/来源可归类），clean 3 条
+    expect(dirtyIo.outText()).toMatch(/trace: \d+ bytes \| v1=2 v2=0 \| 来源: unknown=2/);
+    expect(cleanIo.outText()).toMatch(/trace: \d+ bytes \| v1=3 v2=0 \| 来源: unknown=3/);
   });
 
   it('坏行数落到 stderr 的独立一行，stdout 不含该提示', async () => {

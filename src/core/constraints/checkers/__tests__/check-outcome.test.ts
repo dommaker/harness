@@ -40,8 +40,13 @@ describe('normalizeCheckOutcome — 三态 + 证据归一', () => {
     expect(normalizeCheckOutcome(false)).toEqual({ satisfied: false, skipped: false, evidence: [] });
   });
 
-  it("'skip' → skipped 且不记证据", () => {
-    expect(normalizeCheckOutcome('skip')).toEqual({ satisfied: true, skipped: true, evidence: [] });
+  it("'skip' → skipped 且不记证据（ADR-0044：裸 skip 归 ConventionAbsent）", () => {
+    expect(normalizeCheckOutcome('skip')).toEqual({
+      satisfied: true,
+      skipped: true,
+      evidence: [],
+      reasonCode: 'ConventionAbsent',
+    });
   });
 
   it('CheckDetail 透传 pass 与 evidence；缺省 evidence 归一为空数组', () => {

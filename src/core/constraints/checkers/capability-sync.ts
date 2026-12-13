@@ -48,7 +48,11 @@ export const capabilitySync: ConstraintCheck = {
     const projectPath = env.projectPath;
     // ADR-0001 存在性探测：项目未采用 CAPABILITIES.md 约定 → skip（不计 pass/fail，原因进结果面）
     if (!existsSync(join(projectPath, CAPABILITIES_FILE_REL))) {
-      return { skip: true, reason: '项目未采用 CAPABILITIES.md 约定（无 CAPABILITIES.md）' };
+      return {
+        skip: true,
+        reason: '项目未采用 CAPABILITIES.md 约定（无 CAPABILITIES.md）',
+        reasonCode: 'ConventionAbsent',
+      };
     }
     try {
       const capabilitiesMode = getCapabilitiesMode(env);
@@ -56,7 +60,14 @@ export const capabilitySync: ConstraintCheck = {
       const caps = env.capabilities(
         collectPopulationFiles(projectPath, env.sourceRoots(), (root) => env.srcScan(root))
       );
-      if (!caps) return { skip: true, reason: '评估期间 CAPABILITIES.md 消失（探测与取数之间被删除）' };
+      if (!caps) {
+        // 探测与取数之间被删除：证据不可得，不是「约定未采用」
+        return {
+          skip: true,
+          reason: '评估期间 CAPABILITIES.md 消失（探测与取数之间被删除）',
+          reasonCode: 'EvidenceMissing',
+        };
+      }
       const verdict = caps.verdict;
 
       // 清单格式（计数行）没有文件表可核对，计数由 sync-docs 维护，直接放行

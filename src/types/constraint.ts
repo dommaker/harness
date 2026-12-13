@@ -14,6 +14,8 @@
  *   不执行，供消费方做信号计数；晋升毕业后原地翻 channel 回 gate
  */
 
+import type { ReasonCode } from './run-facts';
+
 /**
  * 约束 ID
  */
@@ -137,6 +139,26 @@ export interface ConstraintResult {
    * 进 CLI 跳过清单与 ExecutionTrace.skipReason。
    */
   skipReason?: string;
+
+  /**
+   * 机器可读原因码（ADR-0044；skip/故障分类的唯一口径）
+   *
+   * - ConventionAbsent = 约定未采用（not_applicable，不阻断、不算未评估失败）
+   * - EvidenceMissing / ChangedFilesNotWired / MtimeTie = 无法判定（unknown）：
+   *   required（error 级）项据此不再保持 passed=true（假绿修复）
+   * - ReadOnlyPolicy = 策略拒绝执行（not_run）
+   * - CheckerException / ConfigInvalid / CheckerUnregistered = 工具/配置故障
+   *   （与对象违规分开：satisfied=false 但非「查实违规」）
+   */
+  reasonCode?: ReasonCode;
+
+  /**
+   * 工具/配置故障详情（仅 reasonCode 为故障组时携带）
+   *
+   * 「检查器抛错」与「对象违规」在结果面分离：故障走 error + reasonCode，
+   * 违规走 message + evidence（harness#119 证据通道不变）。
+   */
+  error?: string;
   
   /** 约束定义 */
   constraint?: Constraint;
@@ -194,7 +216,14 @@ export interface ConstraintContext {
 export class ConstraintViolationError extends Error {
   public readonly result: ConstraintResult;
 
-  constructor(result: ConstraintResult) {
+  /**
+   * block 抛错前本 run 已收进的工具/配置故障结果（review 回修：异常路径不丢诊断）。
+   * 只带故障组（FAILURE_REASON_CODES）结果；缺省空数组——throw 契约与 message
+   * 形状不变（#119）
+   */
+  public readonly faults: ConstraintResult[];
+
+  constructor(result: ConstraintResult, faults: ConstraintResult[] = []) {
     // severity='error' 的违规在 checkConstraints 处直接 throw，CLI 的结构化输出块
     // 走不到这里，error.message 是判定证据唯一的外溢面（harness#119）
     const detail = result.evidence?.length
@@ -203,6 +232,7 @@ export class ConstraintViolationError extends Error {
     super(`${result.message || 'Constraint violation'}${detail}`);
     this.name = 'ConstraintViolationError';
     this.result = result;
+    this.faults = faults;
   }
 }
 

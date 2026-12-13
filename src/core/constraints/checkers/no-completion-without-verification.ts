@@ -78,6 +78,7 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
       return {
         skip: true,
         reason: `验证证据位 ${EVIDENCE_DIR_REL} 不可读（${evidence.unreadable}），本次未评估`,
+        reasonCode: 'EvidenceMissing',
       };
     }
     if ('missing' in evidence) {
@@ -95,6 +96,7 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
       return {
         skip: true,
         reason: '变更清单未接线（context.changedFiles 缺失），无法判定证据新鲜度，本次未评估',
+        reasonCode: 'ChangedFilesNotWired',
       };
     }
 
@@ -117,6 +119,7 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
       return {
         skip: true,
         reason: '无法判定证据新鲜度（变更文件 mtime 均不可读），本次未评估',
+        reasonCode: 'EvidenceMissing',
       };
     }
 
@@ -135,6 +138,7 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
       return {
         skip: true,
         reason: `证据与变更文件同刻（mtime 等值，时钟精度内无法区分先后）：${sameAsEvidence.join(', ')}，无法判定证据新鲜度，本次未评估`,
+        reasonCode: 'MtimeTie',
       };
     }
     return true;

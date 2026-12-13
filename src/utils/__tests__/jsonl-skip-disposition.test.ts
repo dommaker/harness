@@ -47,6 +47,7 @@ const EXPECTED_SKIP_READ_SITES: Record<string, number> = {
   'src/context/session-manager.ts': 1,
   'src/core/constraints/usage-report.ts': 1,
   'src/failure/recorder.ts': 1,
+  'src/monitoring/governance-events.ts': 1,
   'src/monitoring/traces.ts': 2,
 };
 

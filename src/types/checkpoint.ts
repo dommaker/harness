@@ -4,6 +4,9 @@
 
 import type { CommandExecutionPolicy } from './command-execution-policy';
 
+/** 检查点工具/执行通道故障原因码（ADR-0045 Phase 3；词表归 types/run-facts.ts 管） */
+export type CheckpointToolFailureCode = 'CommandSpawnFailed' | 'CommandTimedOut';
+
 /**
  * 检查类型
  */
@@ -186,6 +189,17 @@ export interface CheckResult {
 
   /** 未评估原因（D3；仅 skipped=true 时携带，进 CLI 跳过清单） */
   skipReason?: string;
+
+  /**
+   * 工具/执行通道故障（ADR-0045 Phase 3）：命令 spawn 启动失败、超时被杀等——
+   * 与对象检查失败（普通 fail）分开：事实层映射 execution='failed'
+   * （executionSuccessful=false），普通失败仍是 completed + fail。
+   * 仅命令族执行通道故障时置位；置位时 reasonCode 必填。
+   */
+  toolFailed?: boolean;
+
+  /** 工具故障原因码（仅 toolFailed=true 时携带；词表见 types/run-facts.ts） */
+  reasonCode?: CheckpointToolFailureCode;
   
   /** 消息 */
   message?: string;

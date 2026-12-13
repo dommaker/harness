@@ -41,7 +41,11 @@ export const governancePresence: ConstraintCheck = {
 
     // 存在性探测：无 harness 配置 = 未采用治理约定 → skip（不计 pass/fail，原因进结果面）
     if (!existsSync(join(projectPath, '.harness', 'config.yml'))) {
-      return { skip: true, reason: '项目未采用 harness 治理（无 .harness/config.yml）' };
+      return {
+        skip: true,
+        reason: '项目未采用 harness 治理（无 .harness/config.yml）',
+        reasonCode: 'ConventionAbsent',
+      };
     }
 
     if (hasGovernancePreserveBlock(join(projectPath, 'AGENTS.md'))) return true;

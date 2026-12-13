@@ -20,6 +20,7 @@ import type {
   TraceAnomaly,
   TraceAnalyzerConfig,
 } from '../types/trace';
+import { normalizeTraceOutcome, traceSchemaVersion } from '../types/trace';
 import { TraceCollector } from './traces';
 
 // ── 分析助手（原 monitoring/analyzer-base.ts，班次 3 Phase 4 并回——
@@ -95,13 +96,36 @@ function calculateTrend(traces: ExecutionTrace[]): 'stable' | 'rising' | 'fallin
 }
 
 /**
- * 计算通过率（skip 未评估，不计入分母）
+ * 计算通过率（分母 = 实际评估次数）
+ *
+ * ADR-0046：evaluated = pass + fail + unknown——not_applicable（约定未采用，
+ * 无对象可评）、not_run、failed 与历史裸 skip 都不进分母。v1 数据上
+ * 与旧口径（result !== 'skip' 计数）逐条等价：v1 行经 normalizeTraceOutcome
+ * 后，pass/fail 原样、裸 skip 归 not_applicable，分母不变。
+ */
+function calcEvaluatedCount(traces: ExecutionTrace[]): number {
+  let evaluated = 0;
+  for (const t of traces) {
+    const n = normalizeTraceOutcome(t);
+    if (n.execution === 'completed' && (n.finding === 'pass' || n.finding === 'fail' || n.finding === 'unknown')) {
+      evaluated++;
+    }
+  }
+  return evaluated;
+}
+
+/**
+ * 计算通过率（evaluated 分母，skip 类不进分母）
  */
 function calcPassRate(traces: ExecutionTrace[]): number {
-  const evaluated = traces.filter(t => t.result !== 'skip');
-  if (evaluated.length === 0) return 0;
-  const passCount = evaluated.filter(t => t.result === 'pass').length;
-  return passCount / evaluated.length;
+  const evaluated = calcEvaluatedCount(traces);
+  if (evaluated === 0) return 0;
+  let passCount = 0;
+  for (const t of traces) {
+    const n = normalizeTraceOutcome(t);
+    if (n.execution === 'completed' && n.finding === 'pass') passCount++;
+  }
+  return passCount / evaluated;
 }
 
 /**
@@ -123,18 +147,30 @@ export function summarizeTraces(traces: ExecutionTrace[]): TraceSummary[] {
     // 计算时间范围
     const timeRange = timeRangeOf(group.map(t => t.timestamp));
 
-    // 单次遍历计算核心统计（skip 单独计数，不计入 pass/fail 率分母，ADR-0001）
+    // 单次遍历：先经 normalizeTraceOutcome 归一（v1/v2 混合文件统一口径，ADR-0046），
+    // 再分桶计数。skipCount 保持旧语义 = 非 pass/fail 总行数（v1 数据上逐条等价）。
     const totalChecks = group.length;
     let passCount = 0, failCount = 0, ignoreCount = 0, skipCount = 0;
+    let notApplicableCount = 0, unknownCount = 0, notRunCount = 0, failedCount = 0;
+    const schemaVersionBaseline = { v1: 0, v2: 0 };
+    const sourceBaseline: Record<string, number> = {};
     for (const t of group) {
-      if (t.result === 'pass') passCount++;
-      else if (t.result === 'fail') failCount++;
-      else if (t.result === 'skip') skipCount++;
+      const n = normalizeTraceOutcome(t);
+      if (n.execution === 'completed' && n.finding === 'pass') passCount++;
+      else if (n.execution === 'completed' && n.finding === 'fail') failCount++;
+      else skipCount++;
+      if (n.execution === 'completed' && n.finding === 'not_applicable') notApplicableCount++;
+      else if (n.execution === 'completed' && n.finding === 'unknown') unknownCount++;
+      else if (n.execution === 'not_run') notRunCount++;
+      else if (n.execution === 'failed') failedCount++;
       if (t.userAction === 'ignore') ignoreCount++;
+      schemaVersionBaseline[traceSchemaVersion(t)]++;
+      const src = t.source ?? 'unknown';
+      sourceBaseline[src] = (sourceBaseline[src] ?? 0) + 1;
     }
 
-    // 计算比率（分母 = 实际评估次数，skip 未评估不计入）
-    const evaluatedChecks = totalChecks - skipCount;
+    // 计算比率（分母 = 实际评估次数：pass + fail + unknown）
+    const evaluatedChecks = calcEvaluatedCount(group);
     const passRate = evaluatedChecks > 0 ? passCount / evaluatedChecks : 0;
     const failRate = evaluatedChecks > 0 ? failCount / evaluatedChecks : 0;
 
@@ -153,6 +189,13 @@ export function summarizeTraces(traces: ExecutionTrace[]): TraceSummary[] {
       passRate,
       failRate,
       recentTrend,
+      evaluatedChecks,
+      notApplicableCount,
+      unknownCount,
+      notRunCount,
+      failedCount,
+      schemaVersionBaseline,
+      sourceBaseline,
     });
   }
 

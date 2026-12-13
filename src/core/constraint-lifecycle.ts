@@ -279,7 +279,7 @@ export function retireConstraint(
   // 合法记录，把坏行数写进 RetireResult.stats 属形状变更不在本票；本函数按契约「纯执行无交互」
   // 不打印，告知由两条命令入口各自负责（runRetireInteractive 顶部 / constraintsRetire 的 --yes 分支）
   const usage = collectUsageByConstraint(readProjectTracesReport(projectRoot).traces).get(id);
-  const evaluated = usage ? usage.total - usage.skip : 0;
+  const evaluated = usage ? usage.pass + usage.fail + usage.unknown : 0;
   const stats = {
     total: usage?.total ?? 0,
     fail: usage?.fail ?? 0,

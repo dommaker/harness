@@ -26,6 +26,7 @@ import { log, logError, processIO, type CommandIO, type CommandResult } from '..
 import chalk from 'chalk';
 import { logCommitHint } from './constraints-retire';
 import { disableConstraint, type DisableResult } from '../../core/constraint-lifecycle';
+import { recordGovernanceEvent } from '../../monitoring/governance-events';
 
 export { disableConstraint };
 export type { DisableStatus, DisableResult } from '../../core/constraint-lifecycle';
@@ -90,5 +91,20 @@ export async function constraintsDisable(
   }
 
   const result = disableConstraint(projectRoot, id);
+  // 反激励信号采集（ADR-0046）：禁用成功落盘治理事件——disable 率是
+  // 架构评估 §8.1 的观测项；旁路观测失败不影响命令结果
+  if (result.status === 'disabled') {
+    try {
+      recordGovernanceEvent(projectRoot, {
+        schemaVersion: 1,
+        kind: 'rule-disabled',
+        ruleId: id,
+        at: Date.now(),
+        source: 'cli',
+      });
+    } catch {
+      // 观测旁路：吞掉（与 trace 旁路同口径——主链不背观测的锅）
+    }
+  }
   return printDisableResult(result, io, projectRoot);
 }

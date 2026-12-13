@@ -116,6 +116,12 @@ describe('exec evaluate × read-only 策略（D3 P0.5 Phase 1）', () => {
       stderr: string;
       truncated: boolean;
     }>;
+    runForExitCode: (command: string, cwd: string, timeoutMs?: number) => Promise<{
+      code: number;
+      tail: string;
+      timedOut: boolean;
+      spawnError?: string;
+    }>;
   }
   const withPolicy = (dir: string, policy: InlinePolicy): CheckEnv => {
     const env = makeEnv(dir) as CheckEnv & { commandPolicy: InlinePolicy };
@@ -126,6 +132,7 @@ describe('exec evaluate × read-only 策略（D3 P0.5 Phase 1）', () => {
     readOnly: true,
     skipReason: (command) => `--read-only：跳过命令执行（未执行）：${command}`,
     execute: execute ?? (async () => ({ code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false })),
+    runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
   });
 
   it('read-only：注入执行缝零调用，结果为三态 skipped + 统一原因', async () => {
@@ -162,6 +169,7 @@ describe('exec evaluate × read-only 策略（D3 P0.5 Phase 1）', () => {
         calls.push(command);
         return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false };
       },
+      runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
     });
     const outcome = await execScript.create('app_x', { command: 'npm test' }).evaluate(env);
     expect(normalizeCheckOutcome(outcome).satisfied).toBe(true);

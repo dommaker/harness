@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { summarizeTraces, detectTraceAnomalies } from '../../monitoring/trace-analyzer';
 import { readJsonl } from '../../utils/jsonl';
-import { DEFAULT_TRACE_FILE } from '../../types/trace';
+import { DEFAULT_TRACE_FILE, traceSchemaVersion } from '../../types/trace';
 import type { ExecutionTrace } from '../../types/trace';
 import type { TraceSummary, TraceAnomaly } from '../../types/trace';
 import { log, logError, processIO, type CommandIO, type CommandResult } from '../command-contract';
@@ -66,6 +66,21 @@ export async function status(options: StatusOptions, io: CommandIO = processIO):
   const { records, skippedLines } = readJsonl<ExecutionTrace>(tracesPath, 'skip');
   const traces = records.filter(Boolean);
   const traceCount = records.length + skippedLines;
+  // trace 字节与新旧基线（ADR-0046）：真实文件字节 + 按 schemaVersion/source 分布
+  // （statSync 失败/不可用 → 0：旁路观测不阻断状态输出）
+  let traceBytes = 0;
+  try {
+    traceBytes = fs.statSync(tracesPath).size;
+  } catch {
+    traceBytes = 0;
+  }
+  const baseline = { v1: 0, v2: 0 };
+  const bySource: Record<string, number> = {};
+  for (const t of traces) {
+    baseline[traceSchemaVersion(t)]++;
+    const src = t.source ?? 'unknown';
+    bySource[src] = (bySource[src] ?? 0) + 1;
+  }
 
   // 生成统计（数据进数据出，无需 collector/分析器实例）
   const summaries = summarizeTraces(traces);
@@ -73,6 +88,11 @@ export async function status(options: StatusOptions, io: CommandIO = processIO):
 
   // 基本统计
   log(io, chalk.gray(`记录数: ${traceCount} 条`));
+  // trace 基线（ADR-0046）：真实字节 + 新旧行按版本/来源分开；
+  // 写入延迟不在本面——那是写入进程 TraceCollector.getWriteStats() 的统计，
+  // 读侧进程没有该实例是真实采集边界（absent，不显示 0）
+  const sourceDist = Object.entries(bySource).map(([k, v]) => `${k}=${v}`).join(', ');
+  log(io, chalk.gray(`trace: ${traceBytes} bytes | v1=${baseline.v1} v2=${baseline.v2} | 来源: ${sourceDist || '（无）'}`));
   log(io);
 
   // 数据不完整必须让看报告的人知道（harness#100）：诊断信息走 stderr，
@@ -115,7 +135,7 @@ export async function status(options: StatusOptions, io: CommandIO = processIO):
       const status = s.passRate >= 1 ? '✅' : '❌';
       log(io, `  ${status} ${s.constraintId}`);
       if (options.detail) {
-        log(io, chalk.gray(`     检查: ${s.totalChecks} | 通过: ${(s.passRate * 100).toFixed(0)}% | 失败: ${(s.failRate * 100).toFixed(0)}%`));
+        log(io, chalk.gray(`     检查: ${s.totalChecks} | 通过: ${(s.passRate * 100).toFixed(0)}% | 失败: ${(s.failRate * 100).toFixed(0)}% | 评估: ${s.evaluatedChecks ?? '-'} | unknown: ${s.unknownCount ?? 0} | failed: ${s.failedCount ?? 0} | not_run: ${s.notRunCount ?? 0}`));
       }
     });
     log(io);
@@ -129,7 +149,7 @@ export async function status(options: StatusOptions, io: CommandIO = processIO):
       const status = s.passRate >= 0.8 ? '✅' : s.passRate >= 0.5 ? '⚠️' : '❌';
       log(io, `  ${status} ${s.constraintId}`);
       if (options.detail) {
-        log(io, chalk.gray(`     检查: ${s.totalChecks} | 通过: ${(s.passRate * 100).toFixed(0)}% | 失败: ${(s.failRate * 100).toFixed(0)}%`));
+        log(io, chalk.gray(`     检查: ${s.totalChecks} | 通过: ${(s.passRate * 100).toFixed(0)}% | 失败: ${(s.failRate * 100).toFixed(0)}% | 评估: ${s.evaluatedChecks ?? '-'} | unknown: ${s.unknownCount ?? 0} | failed: ${s.failedCount ?? 0} | not_run: ${s.notRunCount ?? 0}`));
       }
     });
     log(io);

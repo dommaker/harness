@@ -119,10 +119,13 @@ const DOWNSTREAM_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: strin
     lines: [
       'const projectPath = context.projectPath || process.cwd();',
       'const projectPath = context.projectPath || process.cwd();',
+      'return getMergedConstraintsConfig(context.projectPath || process.cwd());',
     ],
     reason:
       'check 两个 run 入口（checkPrecondition / runAllConstraints）各取一次根兜底，' +
-      'git 证据与运行级观察面都从该变量派生、不再内联取 cwd（ADR-0023 步骤 3）',
+      'git 证据与运行级观察面都从该变量派生、不再内联取 cwd（ADR-0023 步骤 3）；' +
+      '第三处 = 包根快捷函数的生效集缺省兜底（ADR-0044：未传 customConfig 时加载项目 merged ' +
+      'config，根取 context.projectPath），与上述同形',
   },
   'src/core/constraints/checkers/types.ts': {
     lines: ['const projectPath = context.projectPath || process.cwd();'],
@@ -140,6 +143,12 @@ const DOWNSTREAM_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: strin
     reason:
       'resolveRunEnv 的根兜底：RunTarget 只给了路径或什么也没给时自造一枚一次性观察面' +
       '（配置访问器族与 ProjectConfigLoader 的入参归一点，ADR-0023 决策 2）',
+  },
+  'src/core/run-facts/run-factory.ts': {
+    lines: ['const baseProjectPath = options.projectPath || process.cwd();'],
+    reason:
+      'RunFactory（ADR-0044 统一装配）的 options.projectPath 缺省兜底——库层公开 API 的可选根参数' +
+      '缺省值，与 createRunEnv/resolveRunEnv 同形；CLI 与 ProjectHarness 调用方均显式传根，不存在 -p 半失效路径',
   },
   'src/bootstrap/bootstrap.ts': {
     lines: [

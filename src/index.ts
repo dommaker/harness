@@ -157,6 +157,34 @@ export {
 export type { CheckConstraintsOptions } from './core/constraints/checker';
 
 // ========================================
+// 统一事实层（ADR-0044：一个 ProjectHarness Module、两个窄执行入口）
+// 核心只产出五轴事实（execution/finding/severity + ReasonCode），
+// 不返回 allowed/canProceed——政策决定由消费方 Adapter 按事实计算。
+// RunFactory 是内部装配件，刻意不经包根导出（不进公共面、不依赖 CLI）。
+// ========================================
+export {
+  createProjectHarness,
+  readConstraintCatalog,
+  getExecutablePolicy,
+} from './core/run-facts';
+export type {
+  ProjectHarness,
+  ProjectHarnessOptions,
+  CheckConstraintsRequest,
+  ValidateCheckpointsRequest,
+  ConstraintCatalog,
+  ConstraintCatalogEntry,
+  ExecutablePolicy,
+} from './core/run-facts';
+export type {
+  CheckFact,
+  RunFactReport,
+  ExecutionState,
+  FindingKind,
+  ReasonCode,
+} from './types/run-facts';
+
+// ========================================
 // 检查器原语 SDK（harness#181，ADR-0035 决策 3 第二半）
 // 业务检查器脚本 import 原语组装，瘦身成「事实 ↔ 期望」的绑定。
 // 导出纪律 = 只导出存量（现有 checker 真实在用的件），不为想象中的需求新增抽象。

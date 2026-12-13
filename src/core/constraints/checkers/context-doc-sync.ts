@@ -25,6 +25,7 @@ export const contextDocSync: ConstraintCheck = {
           resolution.state === 'enabled-empty'
             ? 'context_files 约定已启用但 required_dirs 为空'
             : '项目未配置 governance.context_files 约定',
+        reasonCode: 'ConventionAbsent',
       };
     }
 

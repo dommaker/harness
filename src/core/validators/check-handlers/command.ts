@@ -1,20 +1,39 @@
 /**
- * 检查点 command_* 族处理器（工单 23）
+ * 检查点 command_* 族处理器（工单 23；ADR-0045 Phase 3 收口）
+ *
+ * 命令执行一律经 CommandExecutionPolicy（不再各自 spawn/execAsync 绕过）：
+ * - readOnly：三态 skipped（原因由策略统一措辞，handler 只透传）
+ * - command_success：走策略内部执行口 runForExitCode（退出码判定 + 4KiB 末段
+ *   输出契约，不受输出体量左右）
+ * - command_output：走策略 execute 口取 stdout；非零退出照旧判失败
+ *   （旧 execAsync 拒绝语义），spawn 启动失败/超时译成工具故障
+ * - 工具故障（spawnError/timedOut）→ CheckResult.toolFailed + reasonCode：
+ *   事实层映射 execution='failed'（executionSuccessful=false），与对象检查
+ *   fail（completed + fail）分开
  */
 
-import { spawn } from 'child_process';
-import { execAsync } from '../../../utils/exec';
 import { errorMessage } from '../../../utils/error';
 import { failResult } from './fail-result';
-import type { CommandSuccessCheck, CommandOutputCheck, CheckResult, CheckpointContext } from '../../../types/checkpoint';
+import { createCommandExecutionPolicy, DEFAULT_INTERNAL_TIMEOUT_MS } from '../../command-execution-policy';
+import type {
+  CommandSuccessCheck,
+  CommandOutputCheck,
+  CheckResult,
+  CheckpointContext,
+  CheckpointToolFailureCode,
+} from '../../../types/checkpoint';
+import type { CommandExecutionPolicy } from '../../../types/command-execution-policy';
+
+/** 消费方未注入策略时缺省真实执行（库直调兼容；readOnly 语义只来自注入的策略） */
+function policyFor(context: CheckpointContext): CommandExecutionPolicy {
+  return context.commandPolicy ?? createCommandExecutionPolicy();
+}
 
 /**
  * read-only 策略跳过：声明命令未执行，三态 skipped（passed=false + skipReason）。
  * 跳过原因由策略统一措辞，handler 只透传。
  */
-function skippedForReadOnly(checkId: string, command: string, context: CheckpointContext): CheckResult | null {
-  const policy = context.commandPolicy;
-  if (!policy?.readOnly) return null;
+function skippedForReadOnly(checkId: string, command: string, policy: CommandExecutionPolicy): CheckResult {
   return {
     checkId,
     passed: false,
@@ -24,43 +43,41 @@ function skippedForReadOnly(checkId: string, command: string, context: Checkpoin
   };
 }
 
-/**
- * 失败时回带的输出末段字节数。
- *
- * 判成败只需要退出码，所以这里刻意不缓冲全量输出：旧写法走 exec（缺省 maxBuffer 1MiB），
- * 被测命令输出超线即被 Node 砍进程并报 `stdout maxBuffer length exceeded`，于是「跑了一堆
- * 输出的成功命令」判成失败——绿测试报成红，且真因被 `命令执行失败: <command>` 这句 message
- * 吞掉（validate 只打 message）。末段留 4KiB 是因为失败摘要正落在输出尾部，够诊断即可。
- */
-const FAILURE_TAIL_BYTES = 4096;
-
-/** 按 shell 语义执行命令，只回带退出码与输出末段（不被输出体量左右）。 */
-function runForExitCode(command: string, cwd?: string): Promise<{ code: number; tail: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, { cwd, shell: true });
-    let tail = Buffer.alloc(0);
-    const keep = (chunk: Buffer) => {
-      const merged = Buffer.concat([tail, chunk]);
-      tail = merged.length > FAILURE_TAIL_BYTES ? merged.subarray(merged.length - FAILURE_TAIL_BYTES) : merged;
-    };
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
-    child.on('error', reject);
-    child.on('close', (code) => {
-      // 被信号杀死时 code 为 null：非零处置，命令没跑完就不算通过
-      resolve({ code: code === null ? 1 : code, tail: tail.toString('utf8').trim() });
-    });
-  });
+/** 工具/执行通道故障结果：事实层映射 execution='failed'，与普通 fail 分开 */
+function toolFailureResult(
+  checkId: string,
+  message: string,
+  detail: string,
+  expected: unknown,
+  reasonCode: CheckpointToolFailureCode
+): CheckResult {
+  return {
+    checkId,
+    passed: false,
+    toolFailed: true,
+    reasonCode,
+    message,
+    actual: detail,
+    expected,
+    error: detail,
+  };
 }
 
 export async function checkCommandSuccess(check: CommandSuccessCheck, context: CheckpointContext): Promise<CheckResult> {
   const command = check.config.command;
+  const policy = policyFor(context);
 
-  const skipped = skippedForReadOnly(check.id, command, context);
-  if (skipped) return skipped;
+  if (policy.readOnly) return skippedForReadOnly(check.id, command, policy);
 
   try {
-    const { code, tail } = await runForExitCode(command, context.workdir);
+    const { code, tail, timedOut, spawnError } = await policy.runForExitCode(command, context.workdir, check.config.timeout);
+    if (spawnError) {
+      // 命令从未启动（shell 不可用等）：执行通道故障，不是对象失败
+      return toolFailureResult(check.id, `命令执行失败: ${command}`, spawnError, 'exit code 0', 'CommandSpawnFailed');
+    }
+    if (timedOut) {
+      return toolFailureResult(check.id, `命令超时已终止: ${command}`, `命令超时（>${check.config.timeout ?? DEFAULT_INTERNAL_TIMEOUT_MS}ms）已终止`, 'exit code 0', 'CommandTimedOut');
+    }
     if (code === 0) {
       return {
         checkId: check.id,
@@ -79,21 +96,33 @@ export async function checkCommandSuccess(check: CommandSuccessCheck, context: C
       error: tail ? `输出末段:\n${tail}` : `exit code ${code}`,
     };
   } catch (error) {
-    // spawn 自身失败（如 shell 不可用）：文本即诊断，判失败回带
-    return failResult(check.id, `命令执行失败: ${command}`, errorMessage(error), 'exit code 0');
+    // 执行口自身抛错（非预期路径）：与 spawn 失败同口径，工具故障回带
+    return toolFailureResult(check.id, `命令执行失败: ${command}`, errorMessage(error), 'exit code 0', 'CommandSpawnFailed');
   }
 }
 
 export async function checkCommandOutput(check: CommandOutputCheck, context: CheckpointContext): Promise<CheckResult> {
   const command = check.config.command;
   const expected = String(check.config.expected);
+  const policy = policyFor(context);
 
-  const skipped = skippedForReadOnly(check.id, command, context);
-  if (skipped) return skipped;
+  if (policy.readOnly) return skippedForReadOnly(check.id, command, policy);
 
   try {
-    const { stdout } = await execAsync(command, { cwd: context.workdir });
-    const actual = stdout.trim();
+    const result = await policy.execute(command, context.workdir, check.config.timeout ?? DEFAULT_INTERNAL_TIMEOUT_MS);
+    if (result.spawnError) {
+      return toolFailureResult(check.id, `命令执行失败: ${command}`, result.spawnError, expected, 'CommandSpawnFailed');
+    }
+    if (result.timedOut) {
+      return toolFailureResult(check.id, `命令超时已终止: ${command}`, `命令超时已终止: ${command}`, expected, 'CommandTimedOut');
+    }
+    if (result.code !== 0) {
+      // 非零退出：普通失败（completed + fail），不误标工具故障——与旧 execAsync
+      // 拒绝语义一致，message 保持「命令执行失败」口径
+      const detail = result.stderr.trim() ? `exit code ${result.code}\n${result.stderr.trim()}` : `exit code ${result.code}`;
+      return failResult(check.id, `命令执行失败: ${command}`, detail, expected);
+    }
+    const actual = result.stdout.trim();
     const matches = actual.includes(expected);
 
     return {
@@ -104,6 +133,6 @@ export async function checkCommandOutput(check: CommandOutputCheck, context: Che
       expected,
     };
   } catch (error) {
-    return failResult(check.id, `命令执行失败: ${command}`, errorMessage(error), expected);
+    return toolFailureResult(check.id, `命令执行失败: ${command}`, errorMessage(error), expected, 'CommandSpawnFailed');
   }
 }

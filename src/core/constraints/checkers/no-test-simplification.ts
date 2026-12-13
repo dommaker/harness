@@ -116,7 +116,11 @@ export const noTestSimplification: ConstraintCheck = {
     } catch (err) {
       // 输入不可得 = 未评估（fail-open 但不假 pass）：原因进结果面与 trace，可统计
       const reason = errorMessage(err);
-      return { skip: true, reason: `staged diff 取证失败：${reason}` };
+      return {
+        skip: true,
+        reason: `staged diff 取证失败：${reason}`,
+        reasonCode: 'EvidenceMissing',
+      };
     }
   },
 };

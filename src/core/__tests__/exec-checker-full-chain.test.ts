@@ -131,6 +131,12 @@ describe('exec 全链 × read-only 策略（D3 P0.5 Phase 1）', () => {
       stderr: string;
       truncated: boolean;
     }>;
+    runForExitCode: (command: string, cwd: string, timeoutMs?: number) => Promise<{
+      code: number;
+      tail: string;
+      timedOut: boolean;
+      spawnError?: string;
+    }>;
   }
   /** 构造器第二参注入策略（红阶段旧构造器忽略第二参，行为断言照样跑） */
   const checkerWithPolicy = (policy: InlinePolicy): ConstraintChecker =>
@@ -142,6 +148,7 @@ describe('exec 全链 × read-only 策略（D3 P0.5 Phase 1）', () => {
     readOnly: true,
     skipReason: (command) => `--read-only：跳过命令执行（未执行）：${command}`,
     execute: execute ?? (async () => ({ code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false })),
+    runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
   });
 
   const markerCommand = (marker: string): string =>
@@ -212,6 +219,7 @@ describe('exec 全链 × read-only 策略（D3 P0.5 Phase 1）', () => {
         calls.push(command);
         return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false };
       },
+      runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
     }).check(constraint, context);
 
     expect(calls).toEqual(['npm test']);

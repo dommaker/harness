@@ -7,6 +7,7 @@
 
 import type { ConstraintContext } from '../../../types/constraint';
 import type { CommandExecutionPolicy } from '../../../types/command-execution-policy';
+import type { ReasonCode } from '../../../types/run-facts';
 import { createRunEnv, type RunEnv } from '../run-env';
 
 /**
@@ -112,6 +113,14 @@ export interface CheckSkip {
   skip: true;
   /** 未评估原因（如「staged diff 不可得（git 取证失败）」） */
   reason: string;
+  /**
+   * 机器可读原因码（ADR-0044；skip 分类的唯一口径）
+   *
+   * 缺省 = ConventionAbsent（约定未采用，兼容旧形状）。降级类 skip
+   * （证据缺失 / 变更清单未接线 / 同刻未知 / read-only 策略）必须显式标注，
+   * 编排层据此区分 not_applicable（不阻断）与 unknown/not_run（required 项不保持 passed）。
+   */
+  reasonCode?: ReasonCode;
 }
 
 /**
@@ -148,6 +157,8 @@ export interface NormalizedOutcome {
   evidence: string[];
   /** 未评估原因（harness#182；仅 skipped=true 时可能携带，进 CLI 跳过清单与 trace） */
   skipReason?: string;
+  /** 机器可读原因码（ADR-0044；仅 skipped=true 时携带；缺省 = ConventionAbsent） */
+  reasonCode?: ReasonCode;
 }
 
 /** 证据条数上限：trace 是 JSONL，缺口上百项时不能整仓落盘 */
@@ -172,10 +183,20 @@ export function formatEvidence(summary: string, items: string[]): string[] {
  * skip 恒不携带证据：未评估的约束不得留下证据行（否则统计侧会把「没查」读成「查出问题」）。
  */
 export function normalizeCheckOutcome(outcome: CheckOutcome): NormalizedOutcome {
-  if (outcome === 'skip') return { satisfied: true, skipped: true, evidence: [] };
+  if (outcome === 'skip') {
+    // 裸 'skip' 旧形状 = 存在性探测（约定未采用）的兼容路径
+    return { satisfied: true, skipped: true, evidence: [], reasonCode: 'ConventionAbsent' };
+  }
   if (typeof outcome === 'boolean') return { satisfied: outcome, skipped: false, evidence: [] };
   if ('skip' in outcome) {
-    return { satisfied: true, skipped: true, evidence: [], skipReason: outcome.reason };
+    return {
+      satisfied: true,
+      skipped: true,
+      evidence: [],
+      skipReason: outcome.reason,
+      // 缺省归 ConventionAbsent：旧 CheckSkip 形状全部来自约定未采用类探测
+      reasonCode: outcome.reasonCode ?? 'ConventionAbsent',
+    };
   }
   return {
     satisfied: outcome.pass,
@@ -222,7 +243,9 @@ export function findMissingInputs(check: ConstraintCheck, env: CheckEnv): string
  */
 export function degradeForMissingInputs(check: ConstraintCheck, env: CheckEnv): CheckSkip | null {
   const missing = findMissingInputs(check, env);
-  return missing.length > 0 ? { skip: true, reason: missing.join('；') } : null;
+  return missing.length > 0
+    ? { skip: true, reason: missing.join('；'), reasonCode: 'EvidenceMissing' }
+    : null;
 }
 
 /**

@@ -18,6 +18,7 @@ import {
   type ExecutionTrace,
   type TraceFilter,
   type TraceCollectorConfig,
+  type TraceWriteStats,
 } from '../types/trace';
 import type { RunTarget } from '../core/constraints/run-env';
 
@@ -108,6 +109,12 @@ const DEFAULT_CONFIG = {
 export class TraceCollector {
   private config: TraceCollectorConfig;
   private traceFile: string;
+  /** 写延迟累计（ADR-0046；进程内实例级，读侧新进程不在本面） */
+  private writeStats: { writes: number; totalMs: number; maxMs: number } = {
+    writes: 0,
+    totalMs: 0,
+    maxMs: 0,
+  };
 
   constructor(config?: Partial<TraceCollectorConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -138,6 +145,10 @@ export class TraceCollector {
    * - 追加写入（不读取现有内容）
    * - 单行 JSON（便于批量处理）
    * - 零 Token 成本
+   *
+   * 写延迟采集（ADR-0046）：appendJsonl 的同步耗时逐条累计进 writeStats——
+   * 内嵌（长驻）消费方经 getWriteStats() 读真实写入延迟；CLI 读侧是新进程，
+   * 拿不到本统计是真实采集边界（明确 absent，不伪造 0）。
    */
   record(trace: ExecutionTrace): void {
     if (!this.config.enabled) return;
@@ -146,7 +157,28 @@ export class TraceCollector {
     this.checkFileSize();
 
     // 追加写入（写链收口：ensureDir + append，harness#82）
+    const started = Date.now();
     appendJsonl(this.traceFile, trace);
+    const elapsed = Date.now() - started;
+    this.writeStats.writes++;
+    this.writeStats.totalMs += elapsed;
+    if (elapsed > this.writeStats.maxMs) this.writeStats.maxMs = elapsed;
+  }
+
+  /**
+   * trace 写入延迟统计（进程内可测面，ADR-0046）
+   *
+   * 真实累计值：writes/totalMs/avgMs/maxMs。未写过 = 全 0（那是「真没写」，
+   * 不是「采集不到」）；读侧进程（status/constraints report）没有本实例，
+   * 基线面只消费 traceBytes（文件字节，statSync 真实可读），写入延迟 absent。
+   */
+  getWriteStats(): TraceWriteStats {
+    return {
+      writes: this.writeStats.writes,
+      totalMs: this.writeStats.totalMs,
+      avgMs: this.writeStats.writes > 0 ? this.writeStats.totalMs / this.writeStats.writes : 0,
+      maxMs: this.writeStats.maxMs,
+    };
   }
 
   /**

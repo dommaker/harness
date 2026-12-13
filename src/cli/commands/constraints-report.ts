@@ -58,16 +58,58 @@ function formatPct(rate: number): string {
 
 /**
  * 渲染统计表（纯文本行，供 console 与 export 共用单行内容）
+ *
+ * 五轴分类（ADR-0046）：notApplicable/unknown/notRun/failed 分开列示，
+ * evaluated 是机器可读分母（pass + fail + unknown）。
  */
 function renderStatsRow(s: ConstraintUsageStats): string {
-  return `${s.id}  total=${s.total} pass=${s.pass} fail=${s.fail} skip=${s.skip} fail率=${formatPct(s.failRate)} 首次=${formatTime(s.firstAt)} 最近=${formatTime(s.lastAt)}`;
+  return `${s.id}  total=${s.total} pass=${s.pass} fail=${s.fail} skip=${s.skip} n/a=${s.notApplicable} unknown=${s.unknown} not_run=${s.notRun} failed=${s.failed} evaluated=${s.evaluated} fail率=${formatPct(s.failRate)} 首次=${formatTime(s.firstAt)} 最近=${formatTime(s.lastAt)}`;
+}
+
+/**
+ * 机器可读基线（ADR-0046：`--export` markdown 内的 JSON 块）
+ *
+ * 与 markdown 表同源（同一 report 对象），供 CI/脚本直接解析：
+ * 五轴分类计数、evaluated 分母、退役候选、集成健康、schemaVersion/source 基线、
+ * trace 字节。明确缺席的采集面（不伪造）：cacheHitRate 与 trace 写入延迟——
+ * 前者当前没有采集 counters，后者是写入进程内 TraceCollector.getWriteStats()
+ * 的统计，导出进程读不到（absent，非 0）。
+ */
+export function buildMachineBaseline(report: ConstraintsUsageReport): Record<string, unknown> {
+  return {
+    schemaVersion: 'harness-constraints-baseline/v1',
+    stats: report.stats.map(s => ({
+      id: s.id,
+      severity: s.severity,
+      total: s.total,
+      pass: s.pass,
+      fail: s.fail,
+      not_applicable: s.notApplicable,
+      unknown: s.unknown,
+      not_run: s.notRun,
+      failed: s.failed,
+      evaluated: s.evaluated,
+      failRate: s.failRate,
+      firstAt: s.firstAt,
+      lastAt: s.lastAt,
+    })),
+    candidates: report.candidates.map(c => ({ id: c.id, kind: c.kind })),
+    integrationHealth: report.integrationHealth,
+    traceBaselines: report.traceBaselines,
+    // 采集缺口明示（ADR-0046）：下列指标当前不可采集，不给 0 假值
+    uncollected: {
+      cacheHitRate: 'not-collected',
+      traceWriteLatencyMs: 'writer-process-only',
+    },
+  };
 }
 
 /**
  * 渲染脱敏 markdown 摘要（ADR-0001 决策 4）
  *
  * 脱敏约束：不含 projectPath 等本地敏感信息；
- * 内容为 harness 版本、日期、统计表、候选清单、配置健康。
+ * 内容为 harness 版本、日期、统计表、候选清单、集成健康、trace 基线与
+ * 机器可读 JSON 基线块（ADR-0046）。
  */
 export function renderExportMarkdown(
   report: ConstraintsUsageReport,
@@ -87,11 +129,11 @@ export function renderExportMarkdown(
 
   lines.push('## 统计表');
   lines.push('');
-  lines.push('| id | total | pass | fail | skip | fail 率 | 首次触发 | 最近触发 |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |');
+  lines.push('| id | total | pass | fail | n/a | unknown | not_run | failed | evaluated | fail 率 | 首次触发 | 最近触发 |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |');
   for (const s of report.stats) {
     lines.push(
-      `| ${s.id} | ${s.total} | ${s.pass} | ${s.fail} | ${s.skip} | ${formatPct(s.failRate)} | ${formatTime(s.firstAt)} | ${formatTime(s.lastAt)} |`
+      `| ${s.id} | ${s.total} | ${s.pass} | ${s.fail} | ${s.notApplicable} | ${s.unknown} | ${s.notRun} | ${s.failed} | ${s.evaluated} | ${formatPct(s.failRate)} | ${formatTime(s.firstAt)} | ${formatTime(s.lastAt)} |`
     );
   }
   lines.push('');
@@ -105,6 +147,37 @@ export function renderExportMarkdown(
       lines.push(`- [${CANDIDATE_KIND_LABEL[c.kind]}] \`${c.id}\` — ${c.reason}`);
     }
   }
+  lines.push('');
+
+  // 集成健康（ADR-0046）：unknown/failed 归属修复面，永不进退役候选
+  lines.push('## 集成健康');
+  lines.push('');
+  if (report.integrationHealth.length === 0) {
+    lines.push('（无 unknown / failed / not_run 项）');
+  } else {
+    for (const h of report.integrationHealth) {
+      const reasons = Object.entries(h.reasonCodes).map(([k, v]) => `${k}=${v}`).join(', ');
+      lines.push(`- \`${h.id}\` — unknown=${h.unknown} failed=${h.failed} not_run=${h.notRun}（${reasons}）`);
+    }
+  }
+  lines.push('');
+
+  // trace 基线（ADR-0046）：新旧行按 schemaVersion/source 分开 + 真实字节数
+  const b = report.traceBaselines;
+  const sourceDist = Object.entries(b.bySource).map(([k, v]) => `${k}=${v}`).join(', ') || '（无）';
+  lines.push('## Trace 基线');
+  lines.push('');
+  lines.push(`- v1 行: ${b.bySchemaVersion.v1}；v2 行: ${b.bySchemaVersion.v2}`);
+  lines.push(`- 来源分布: ${sourceDist}`);
+  lines.push(`- trace 字节: ${b.traceBytes}`);
+  lines.push('');
+
+  // 机器可读基线（CI/脚本直接解析；与上表同源）
+  lines.push('## 机器可读基线');
+  lines.push('');
+  lines.push('```json');
+  lines.push(JSON.stringify(buildMachineBaseline(report), null, 2));
+  lines.push('```');
   lines.push('');
 
   // 观察名单（块 3 子项 4）：进报告不进候选，列入时间与剩余观察期随条目带出
@@ -193,6 +266,21 @@ export async function constraintsReport(options: ConstraintsReportOptions = {}, 
     }
     log(io);
   }
+
+  // 集成健康（ADR-0046）：unknown/failed 的修复归属面，与退役候选互斥
+  if (report.integrationHealth.length > 0) {
+    log(io, chalk.yellow(`⚠️ 集成健康（${report.integrationHealth.length} 条 unknown/failed/not_run——修复接线，不作为退休候选）:`));
+    for (const h of report.integrationHealth) {
+      const reasons = Object.entries(h.reasonCodes).map(([k, v]) => `${k}=${v}`).join(', ');
+      log(io, chalk.yellow(`  ${h.id} — unknown=${h.unknown} failed=${h.failed} not_run=${h.notRun}（${reasons}）`));
+    }
+    log(io);
+  }
+
+  // trace 基线（ADR-0046）：新旧按 schemaVersion/source 分开
+  const b = report.traceBaselines;
+  log(io, chalk.gray(`trace 基线: v1=${b.bySchemaVersion.v1} 行, v2=${b.bySchemaVersion.v2} 行, ${b.traceBytes} bytes`));
+  log(io);
 
   // 配置健康
   if (report.lint.unknownIds.length > 0) {

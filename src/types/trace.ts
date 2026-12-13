@@ -2,7 +2,22 @@
  * Execution Trace 类型定义
  *
  * 轻量设计：只记录核心信息，零 Token 成本
+ *
+ * schemaVersion（ADR-0046）：
+ * - v1 = 无 schemaVersion 字段的历史行（result: pass/fail/skip 三态，skip 语义混合）；
+ * - v2 = 带 schemaVersion: 2 的新行：execution/finding/reasonCode 五轴字段齐全，
+ *   同时**保留** v1 旧字段（constraintId/result/skipReason 等）供旧读取方兼容。
+ *   读取侧一律经 `normalizeTraceOutcome()` 归一到五轴，v1 行按 reasonCode 分组映射
+ *   （无 reasonCode 的裸 skip 归 not_applicable 组，与 facts.ts 的兼容口径一致）。
  */
+
+import type { ExecutionState, FindingKind, ReasonCode } from './run-facts';
+import {
+  FAILURE_REASON_CODES,
+  NOT_APPLICABLE_REASON_CODES,
+  NOT_RUN_REASON_CODES,
+  UNKNOWN_REASON_CODES,
+} from './run-facts';
 
 /**
  * 默认 trace 文件路径（项目相对片段——**不是**可直接打开的路径）
@@ -78,6 +93,114 @@ export interface ExecutionTrace {
 
   /** 用户绕过理由（如果用户绕过） */
   bypassReason?: string;
+
+  // ========================================
+  // v2 字段（ADR-0046；schemaVersion=2 时携带，旧字段仍写供兼容）
+  // ========================================
+
+  /** trace 模式版本：v1 行缺省（无此字段），v2 行恒为 2 */
+  schemaVersion?: 2;
+
+  /** 本 run 唯一 ID（RunFactory 装配注入；故障诊断携带 runId 定位） */
+  runId?: string;
+
+  /** 调用来源（cli/http/mcp/library；基线分源统计） */
+  source?: 'cli' | 'http' | 'mcp' | 'library';
+
+  /** 执行状态轴（checker 崩溃='failed'；策略未执行='not_run'；正常='completed'） */
+  execution?: ExecutionState;
+
+  /** 检查结果轴（仅 execution='completed' 时携带） */
+  finding?: FindingKind;
+
+  /** 机器可读原因码（五轴 ReasonCode 词表） */
+  reasonCode?: ReasonCode;
+
+  /**
+   * 变更清单接线时的文件数（反激励信号，ADR-0046）
+   *
+   * 仅 context.changedFiles 已接线（非 undefined）时携带：0 = 调用方显式声称
+   * 「本次无变更」——`changedFiles=[]` 占比的采集面；未接线不携带（ absence ≠ 0 ）。
+   */
+  changedFilesCount?: number;
+}
+
+/**
+ * trace 行归一化结果（v1 兼容映射后的五轴视图）
+ *
+ * 读取侧（usage-report / TraceAnalyzer / status）不直接读 result/skip 字段，
+ * 一律经 `normalizeTraceOutcome()` 得到本形状再统计。
+ */
+export interface NormalizedTraceOutcome {
+  execution: ExecutionState;
+  /** 仅 execution='completed' 时存在 */
+  finding?: FindingKind;
+  reasonCode?: ReasonCode;
+}
+
+/**
+ * trace 行 → 五轴归一化（ADR-0046：v1/v2 混合文件的统一读取口径）
+ *
+ * - v2 行（带 execution）：原样采用（信任写入侧不变量）；
+ * - v1 行按 result + reasonCode 映射：
+ *   - reasonCode 故障组 → failed（checker 崩溃写成 skip 的旧行也归这里）；
+ *   - pass/fail → completed + pass/fail；
+ *   - skip + not_run 组 → not_run；skip + unknown 组 → completed + unknown；
+ *   - skip + 其余（ConventionAbsent 或无 reasonCode 的历史行）→ completed + not_applicable。
+ *
+ * 与 core/run-facts/facts.ts 的 constraintResultToFact 分组口径逐条一致：
+ * 同一份结果经写入侧或读取侧归一，必得同一五轴分类。
+ */
+export function normalizeTraceOutcome(trace: ExecutionTrace): NormalizedTraceOutcome {
+  if (trace.execution) {
+    const { execution, finding, reasonCode } = trace;
+    return finding ? { execution, finding, reasonCode } : { execution, reasonCode };
+  }
+  const reasonCode = trace.reasonCode;
+  if (reasonCode && FAILURE_REASON_CODES.includes(reasonCode)) {
+    return { execution: 'failed', reasonCode };
+  }
+  if (trace.result === 'pass') return { execution: 'completed', finding: 'pass', reasonCode };
+  if (trace.result === 'fail') return { execution: 'completed', finding: 'fail', reasonCode };
+  // v1 skip 行
+  if (reasonCode && NOT_RUN_REASON_CODES.includes(reasonCode)) {
+    return { execution: 'not_run', reasonCode };
+  }
+  if (reasonCode && UNKNOWN_REASON_CODES.includes(reasonCode)) {
+    return { execution: 'completed', finding: 'unknown', reasonCode };
+  }
+  // ConventionAbsent、其余未识 reasonCode 与历史裸 skip 行：约定未采用组
+  if (reasonCode && !NOT_APPLICABLE_REASON_CODES.includes(reasonCode)) {
+    // 词表外的 reasonCode 按 unknown 组兜底——「没查成」不得误归「约定未采用」
+    return { execution: 'completed', finding: 'unknown', reasonCode };
+  }
+  return { execution: 'completed', finding: 'not_applicable', reasonCode };
+}
+
+/**
+ * trace 行的模式版本（基线按版本分开的口径）
+ *
+ * v2 行 = 带 schemaVersion: 2 或带 execution 字段；其余归 v1（含历史坏行修复后的合法行）。
+ */
+export function traceSchemaVersion(trace: ExecutionTrace): 'v1' | 'v2' {
+  return trace.schemaVersion === 2 || trace.execution ? 'v2' : 'v1';
+}
+
+/**
+ * trace 写入延迟统计（TraceCollector.getWriteStats，进程内可测面）
+ *
+ * 逐条 record() 的 appendJsonl 耗时累计——CLI status/report 是新进程读不到本统计
+ * （那是真实的采集边界，不是 0）；内嵌消费方（长驻进程）经本面拿到真实写入延迟。
+ */
+export interface TraceWriteStats {
+  /** 累计写入条数 */
+  writes: number;
+  /** 累计写入耗时（ms） */
+  totalMs: number;
+  /** 平均单次写入耗时（ms；writes=0 时为 0） */
+  avgMs: number;
+  /** 单次最大写入耗时（ms） */
+  maxMs: number;
 }
 
 /**
@@ -113,6 +236,31 @@ export interface TraceSummary {
 
   /** 跳过次数（ADR-0001：约定未采用/证据未接线；不计入 pass/fail 率分母） */
   skipCount?: number;
+
+  // ========================================
+  // 五轴分类计数（ADR-0046：v1/v2 归一后分开统计）
+  // ========================================
+
+  /** 实际评估次数（pass + fail + unknown；not_applicable/not_run/failed/裸 skip 不进分母） */
+  evaluatedChecks?: number;
+
+  /** 约定未采用（not_applicable 组） */
+  notApplicableCount?: number;
+
+  /** 没查成/无法判定（unknown 组——进集成健康，不产生退休候选） */
+  unknownCount?: number;
+
+  /** 策略未执行（not_run 组——不进 evaluated） */
+  notRunCount?: number;
+
+  /** 工具/配置故障（failed 组——进集成健康，不产生退休候选） */
+  failedCount?: number;
+
+  /** trace 版本分布（本约束的基线分版本口径） */
+  schemaVersionBaseline?: { v1: number; v2: number };
+
+  /** 调用来源分布（本约束的基线分源口径；无 source 字段的历史行归 unknown） */
+  sourceBaseline?: Record<string, number>;
 
   /** 用户忽略次数 */
   ignoreCount: number;

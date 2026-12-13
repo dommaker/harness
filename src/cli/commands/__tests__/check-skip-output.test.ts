@@ -120,4 +120,62 @@ describe('check 命令 skip 输出', () => {
     expect(io.outText()).toContain('warning 级约束: 1/1 通过');
     expect(io.outText()).toContain('跳过评估: 1 条');
   });
+
+  it('error 级「没查成」（reasonCode 非 ConventionAbsent）→ 不产出「已检查」结论，kind=fail（ADR-0044 假绿防线）', async () => {
+    mockChecker.checkConstraints.mockResolvedValue({
+      passed: false,
+      errors: [
+        {
+          id: 'law_unknown',
+          severity: 'error',
+          satisfied: true,
+          skipped: true,
+          skipReason: '变更清单未接线，无法判定',
+          reasonCode: 'ChangedFilesNotWired',
+          checkedAt: new Date(),
+          constraint: fakeConstraint('law_unknown', 'error'),
+        },
+      ],
+      warnings: [],
+      warningCount: 0,
+    });
+
+    const result = await check({ preset: 'default', staged: false }, io);
+
+    // 不打「全部通过」也不打「约束检查通过」；未评估单独点名
+    expect(io.outText()).not.toContain('✅ error 级约束: 全部通过');
+    expect(io.outText()).not.toContain('✅ 约束检查通过');
+    expect(io.outText()).toContain('error 级约束未评估: 1 条');
+    expect(io.outText()).toContain('- law_unknown：变更清单未接线');
+    expect(result).toEqual({
+      kind: 'fail',
+      reason: 'required constraints unevaluated: law_unknown',
+    });
+  });
+
+  it('error 级约定未采用（ConventionAbsent）维持原 ok 语义（不阻断、不算未评估失败）', async () => {
+    mockChecker.checkConstraints.mockResolvedValue({
+      passed: true,
+      errors: [
+        {
+          id: 'law_na',
+          severity: 'error',
+          satisfied: true,
+          skipped: true,
+          skipReason: '项目未采用该约定',
+          reasonCode: 'ConventionAbsent',
+          checkedAt: new Date(),
+          constraint: fakeConstraint('law_na', 'error'),
+        },
+      ],
+      warnings: [],
+      warningCount: 0,
+    });
+
+    const result = await check({ preset: 'default', staged: false }, io);
+
+    expect(io.outText()).toContain('跳过评估: 1 条');
+    expect(io.outText()).toContain('✅ 约束检查通过');
+    expect(result).toEqual({ kind: 'ok' });
+  });
 });

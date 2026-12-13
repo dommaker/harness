@@ -1,16 +1,16 @@
 /**
  * harness validate 命令
- * 
- * 验证检查点是否满足
+ *
+ * 验证检查点是否满足（执行面经统一事实层装配：ADR-0044——
+ * 检查点加载 / command policy / 验证执行与 ProjectHarness.validateCheckpoints
+ * 同一条 run-facts 链路；本命令是薄输出 Adapter：打印与退出码映射保持既有形状）
  */
 
 import chalk from 'chalk';
-import * as fs from 'fs/promises';
 import * as path from 'path';
-import * as yaml from '../../utils/yaml';
-import { CheckpointValidator, assertCheckpointShape } from '../../core/validators/checkpoint';
+import { createRunFactory } from '../../core/run-facts/run-factory';
+import { runCheckpointValidation, loadCheckpointsFile } from '../../core/run-facts/checkpoint-run';
 import {
-  createCommandExecutionPolicy,
   formatCommandPlan,
   planCommandsFromCheckpoints,
 } from '../../core/command-execution-policy';
@@ -28,27 +28,13 @@ export interface ValidateOptions {
 }
 
 /**
- * 加载检查点配置
- *
- * 缺失（ENOENT）= 合法空（返回 []）；YAML 损坏 / 读取失败（权限等）= 抛出
- * （fail-fast：损坏 ≠ 缺失，损坏被报成「未找到」会让门禁在脏配置上永远放行）。
+ * 加载检查点配置（薄转发：实现住 core/run-facts/checkpoint-run，CLI 与
+ * ProjectHarness.validateCheckpoints 共用同一条加载链；ENOENT 提示行保持既有输出）
  */
 async function loadCheckpoints(filePath: string, io: CommandIO): Promise<Checkpoint[]> {
-  let content: string;
-  try {
-    content = await fs.readFile(filePath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      log(io, chalk.yellow(`⚠️  未找到检查点文件: ${filePath}`));
-      return [];
-    }
-    throw error;
-  }
-  const data = yaml.load(content) as { checkpoints?: unknown } | null;
-  const checkpoints = (data as { checkpoints?: unknown } | null)?.checkpoints ?? [];
-  // 逐条按 type 校验 config 必填字段（fail-fast 指名字段，不 as 强转蒙混）
-  assertCheckpointShape(checkpoints, filePath);
-  return checkpoints;
+  return loadCheckpointsFile(filePath, missing => {
+    log(io, chalk.yellow(`⚠️  未找到检查点文件: ${missing}`));
+  });
 }
 
 /**
@@ -63,7 +49,7 @@ export async function validate(
   const projectPath = options.projectPath || process.cwd();
   const checkpointFile = options.file || path.join(projectPath, DEFAULT_CHECKPOINT_FILE);
 
-  // 加载检查点
+  // 加载检查点（缺省文件缺失 = 合法空；损坏照旧抛错）
   const checkpoints = await loadCheckpoints(checkpointFile, io);
 
   if (checkpoints.length === 0) {
@@ -87,21 +73,18 @@ export async function validate(
     formatCommandPlan(commandPlan).forEach(line => log(io, chalk.gray(line)));
   }
 
-  // 构建上下文
-  const context: CheckpointContext = {
-    projectPath,
-    workdir: projectPath,
-    commandPolicy: createCommandExecutionPolicy({ readOnly: options.readOnly }),
-  };
+  // 统一装配 + 验证执行（ADR-0044）：CheckpointValidator 复用（ADR-0036 分工不动），
+  // commandPolicy 经 RunFactory 装配——授权只来自 CLI flag，仓内 YAML 不作授权来源
+  const factory = createRunFactory({ projectPath, readOnly: options.readOnly, source: 'cli' });
+  const run = factory.startRun({});
+  const context: Partial<CheckpointContext> = {};
+  const { results } = await runCheckpointValidation(run, { checkpoints, context });
 
-  // 执行验证
-  const validator = new CheckpointValidator();
-  const results = [];
   const failedIds: string[] = [];
 
-  for (const checkpoint of checkpoints) {
-    const result = await validator.validate(checkpoint, context);
-    results.push(result);
+  for (let i = 0; i < checkpoints.length; i++) {
+    const checkpoint = checkpoints[i];
+    const result = results[i];
 
     if (result.passed) {
       log(io, chalk.green(`✅ ${checkpoint.id}: 通过`));

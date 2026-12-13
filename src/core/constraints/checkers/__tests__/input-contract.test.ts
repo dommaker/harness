@@ -53,12 +53,13 @@ describe('findMissingInputs — needs 与环境供给比对', () => {
 });
 
 describe('normalizeCheckOutcome — CheckSkip 归一', () => {
-  it('{ skip, reason } → skipped + skipReason，evidence 恒空（未评估不留证据行）', () => {
+  it("{ skip, reason } → skipped + skipReason + reasonCode（缺省 ConventionAbsent），evidence 恒空（未评估不留证据行）", () => {
     expect(normalizeCheckOutcome({ skip: true, reason: '输入不可得' })).toEqual({
       satisfied: true,
       skipped: true,
       evidence: [],
       skipReason: '输入不可得',
+      reasonCode: 'ConventionAbsent',
     });
   });
 });
@@ -92,8 +93,11 @@ describe('编排层输入契约降级（git 取证失败 → 带原因的 skippe
 
     const run = await checker.checkConstraints(CONTEXT, onlyNoTestSimplification(), git);
 
-    expect(run.passed).toBe(true);
+    // ADR-0044 语义修复：error 级（required）项「没查成」（EvidenceMissing → unknown）
+    // 不再保持 passed=true——假绿反证。 ConventionAbsent（约定未采用）不受影响。
+    expect(run.passed).toBe(false);
     expect(run.errors[0].skipped).toBe(true);
+    expect(run.errors[0].reasonCode).toBe('EvidenceMissing');
     const trace = traces.find(t => t.constraintId === 'no_test_simplification')!;
     expect(trace.result).toBe('skip');
     expect(trace.skipReason).toContain('staged diff 不可得');

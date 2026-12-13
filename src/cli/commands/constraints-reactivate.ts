@@ -24,6 +24,7 @@ import {
   type ReactivateResult,
 } from '../../core/constraint-lifecycle';
 import { logCommitHint, wireKnowledgeSink } from './constraints-retire';
+import { recordGovernanceEvent } from '../../monitoring/governance-events';
 
 export type {
   ReactivateExecuteOptions,
@@ -108,5 +109,20 @@ export async function constraintsReactivate(
   }
 
   const result = reactivateConstraint(projectRoot, id, { reason: options.reason, io });
+  // 反激励信号采集（ADR-0046）：复活成功落盘治理事件（disable 率的分母信号）；
+  // 旁路观测失败不影响命令结果
+  if (result.status === 'reactivated') {
+    try {
+      recordGovernanceEvent(projectRoot, {
+        schemaVersion: 1,
+        kind: 'rule-reactivated',
+        ruleId: id,
+        at: Date.now(),
+        source: 'cli',
+      });
+    } catch {
+      // 观测旁路：吞掉（与 trace 旁路同口径——主链不背观测的锅）
+    }
+  }
   return printReactivateResult(result, io, projectRoot);
 }

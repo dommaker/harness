@@ -102,7 +102,12 @@ export function buildConstraintContext(options: {
   const projectPath = options.projectPath || process.cwd();
   const evidence = options.evidence ?? createGitEvidence(projectPath);
   const changedFiles = splitFileNames(evidence.changedFileNames(options.staged));
-  const inferred = detectTrigger(changedFiles, {
+  // 未跟踪新文件也进入变更范围（2026-12-12 架构评估 §4.1/§5.4 Phase 1）：
+  // git diff 漏 untracked，新鲜度与扫描范围必须把它们算进来；.harness/ 内部产物
+  // 由 GitEvidence 默认口径排除，ignored 文件不进清单。
+  const untrackedFiles = splitFileNames(evidence.untrackedFileNames());
+  const allChangedFiles = [...new Set([...changedFiles, ...untrackedFiles])];
+  const inferred = detectTrigger(allChangedFiles, {
     trigger: options.trigger,
     projectPath,
     evidence,
@@ -114,6 +119,6 @@ export function buildConstraintContext(options: {
     operation: triggers[0],
     extraTriggers: triggers.slice(1),
     projectPath,
-    changedFiles,
+    changedFiles: allChangedFiles,
   };
 }

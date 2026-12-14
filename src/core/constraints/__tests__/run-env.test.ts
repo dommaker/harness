@@ -134,6 +134,9 @@ describe('context-builder 经注入的观察面取证据', () => {
     headDirs: () => new Set<string>(['src']),
     stagedDiffAvailable: () => true,
     changedFileNamesAvailable: () => true,
+    untrackedFileNames: () => '',
+    untrackedFileNamesIncludingHarness: () => '',
+    untrackedFileNamesAvailable: () => true,
   });
 
   beforeEach(() => {

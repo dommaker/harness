@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
 import { ConstraintChecker } from '../checker';
 import { collectConstraints as publicCollectConstraints, checkConstraints as publicCheckConstraints } from '../../../index';
 import type { ConstraintContext, ConstraintResult } from '../../../types/constraint';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -30,8 +31,7 @@ let CLEAN: ConstraintContext;
 beforeAll(() => {
   violatingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-collect-violating-'));
   cleanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-collect-clean-'));
-  fs.mkdirSync(path.join(cleanDir, '.harness', 'evidence'), { recursive: true });
-  fs.writeFileSync(path.join(cleanDir, '.harness', 'evidence', 'test.log'), 'ok');
+  writePassedVerificationEvidence(cleanDir);
 
   VIOLATING = {
     operation: 'code_implementation',

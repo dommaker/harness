@@ -17,6 +17,7 @@ import {
   createGitEvidence,
   parseHeadDirs,
   realGitCommandRunner,
+  splitFileNames,
   type GitCommandRunner,
   type GitEvidence,
 } from '../git-evidence';
@@ -78,6 +79,9 @@ function recordingEvidence(
     },
     stagedDiffAvailable: () => source.stagedDiffAvailable(),
     changedFileNamesAvailable: (staged: boolean) => source.changedFileNamesAvailable(staged),
+    untrackedFileNames: () => source.untrackedFileNames(),
+    untrackedFileNamesIncludingHarness: () => source.untrackedFileNamesIncludingHarness(),
+    untrackedFileNamesAvailable: () => source.untrackedFileNamesAvailable(),
   };
 }
 
@@ -138,6 +142,74 @@ describe('git 证据适配器（#87）', () => {
       const ok = createGitEvidence(repo);
       expect(ok.stagedDiffAvailable()).toBe(true);
       expect(ok.changedFileNamesAvailable(true)).toBe(true);
+    });
+  });
+
+  describe('未跟踪文件清单（2026-12-12 评估 §4.1/§5.4 Phase 1）', () => {
+    /** tracked 修改 + untracked 新增 + ignored + .harness 内部产物的混合仓库 */
+    function makeDirtyRepo(): string {
+      const dir = makeRepo();
+      fs.writeFileSync(path.join(dir, 'src', 'existing.ts'), 'export const a = 3;\n'); // 未暂存修改
+      fs.writeFileSync(path.join(dir, 'new-file.ts'), 'export const fresh = 1;\n'); // untracked
+      fs.mkdirSync(path.join(dir, '.harness', 'evidence'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.harness', 'evidence', 'test-run.log'), 'output\n'); // 内部产物
+      fs.writeFileSync(path.join(dir, '.harness', 'state.json'), '{}\n'); // 内部产物
+      fs.writeFileSync(path.join(dir, 'debug.log'), 'noise\n'); // ignored（.gitignore）
+      fs.writeFileSync(path.join(dir, '.gitignore'), 'debug.log\n');
+      execSync('git add .gitignore', { cwd: dir, stdio: 'pipe' });
+      return dir;
+    }
+
+    it('tracked 修改 + untracked 新增：只列出 untracked 新文件', () => {
+      const dir = makeDirtyRepo();
+      const evidence = createGitEvidence(dir);
+
+      expect(splitFileNames(evidence.untrackedFileNames())).toEqual(['new-file.ts']);
+      // diff 类命令照旧看不到 untracked（这正是补清单的动机）
+      expect(evidence.changedFileNames(false)).toBe('src/existing.ts');
+      expect(evidence.untrackedFileNamesAvailable()).toBe(true);
+    });
+
+    it('ignored 文件不进入清单', () => {
+      const dir = makeDirtyRepo();
+      const names = createGitEvidence(dir).untrackedFileNames();
+
+      expect(names).not.toContain('debug.log');
+      expect(names).not.toContain('.gitignore'); // 已 stage，不是 untracked
+    });
+
+    it('.harness/ 内部产物按口径排除；全量变体才包含', () => {
+      const dir = makeDirtyRepo();
+      const evidence = createGitEvidence(dir);
+
+      expect(evidence.untrackedFileNames()).not.toContain('.harness/');
+      const all = splitFileNames(evidence.untrackedFileNamesIncludingHarness());
+      expect(all).toContain('.harness/evidence/test-run.log');
+      expect(all).toContain('.harness/state.json');
+      // 全量变体也不含 ignored
+      expect(all).not.toContain('debug.log');
+    });
+
+    it('命令失败：空串 + available=false，失败结果同样 memo 不重试', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-git-evidence-'));
+      const { runner, commands } = countingRunner();
+      const evidence = createGitEvidence(dir, runner);
+
+      expect(evidence.untrackedFileNames()).toBe('');
+      expect(evidence.untrackedFileNamesAvailable()).toBe(false);
+      expect(evidence.untrackedFileNames()).toBe('');
+      expect(commands.filter(c => c.startsWith('git ls-files')).length).toBe(1);
+    });
+
+    it('memo：取值与 available 共用一份结果，至多 spawn 一次', () => {
+      const dir = makeDirtyRepo();
+      const { runner, commands } = countingRunner();
+      const evidence = createGitEvidence(dir, runner);
+
+      const first = evidence.untrackedFileNames();
+      expect(evidence.untrackedFileNames()).toBe(first);
+      expect(evidence.untrackedFileNamesAvailable()).toBe(true);
+      expect(commands.filter(c => c === "git ls-files --others --exclude-standard -- . ':!.harness'")).toHaveLength(1);
     });
   });
 
@@ -218,6 +290,7 @@ describe('git 证据适配器（#87）', () => {
       // 两侧各自需要同一份 staged 名单，合计只 spawn 一次
       expect(commands).toEqual([
         'git diff --cached --name-only',
+        "git ls-files --others --exclude-standard -- . ':!.harness'",
         'git ls-tree -r --name-only HEAD',
       ]);
     });

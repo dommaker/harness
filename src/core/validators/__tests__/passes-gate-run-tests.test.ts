@@ -6,9 +6,10 @@ import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
 import { PassesGate, detectTestCommand } from '../passes-gate';
 import type { TaskTestResult } from '../../../types/passes-gate';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
-import { mkdirSync, rmSync, writeFileSync, mkdtempSync } from 'fs';
+import { mkdirSync, rmSync, writeFileSync, mkdtempSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { readVerificationEvidence } from '../../verification/reader';
 
 describe('PassesGate', () => {
   let tempDir: string;
@@ -42,6 +43,52 @@ describe('PassesGate', () => {
       expect(result.passed).toBe(true);
       expect(result.passedTests).toBe(1);
       expect(result.duration).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  /**
+   * P0 修复（2026-12-12 架构评估确认的确定性缺陷）：失败输出不再与成功证据同形。
+   * 成功 → 结构化 JSON 记录（.harness/evidence/test-*.json）；
+   * 失败 → 失败诊断（.harness/evidence/failed/failed-*.log），零成功记录。
+   */
+  describe('证据落盘分工（P0 修复）', () => {
+    let evidenceDir: string;
+
+    beforeAll(() => {
+      evidenceDir = join(tempDir, '.harness', 'evidence');
+    });
+
+    it('成功写结构化证据记录（JSON，且 reader 校验通过）', async () => {
+      const result = await gate.runTests(tempDir);
+      expect(result.passed).toBe(true);
+
+      const records = readdirSync(evidenceDir).filter(f => f.startsWith('test-') && f.endsWith('.json'));
+      expect(records.length).toBeGreaterThan(0);
+
+      const read = readVerificationEvidence(join(evidenceDir, records[records.length - 1]));
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.record.outcome.status).toBe('passed');
+        expect(read.record.outcome.exitCode).toBe(0);
+      }
+    });
+
+    it('失败不写成功证据：只落 failed/ 诊断目录', async () => {
+      // 独立执行根：成功用例在同 suite 里已落过 test-*.json，不能混证据目录
+      const failDir = mkdtempSync(join(tmpdir(), 'temp-test-pg-fail-evidence-'));
+      try {
+        const failGate = new PassesGate({ testCommand: 'echo "1 failed"; exit 1' });
+        const result = await failGate.runTests(failDir);
+        expect(result.passed).toBe(false);
+
+        const failEvidenceDir = join(failDir, '.harness', 'evidence');
+        expect(readdirSync(failEvidenceDir).filter(f => f.endsWith('.json'))).toHaveLength(0);
+        const failedDir = join(failEvidenceDir, 'failed');
+        const diagnostics = readdirSync(failedDir).filter(f => f.startsWith('failed-') && f.endsWith('.log'));
+        expect(diagnostics.length).toBeGreaterThan(0);
+      } finally {
+        rmSync(failDir, { recursive: true, force: true });
+      }
     });
   });
 

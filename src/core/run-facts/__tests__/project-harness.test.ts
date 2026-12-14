@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createProjectHarness } from '../project-harness';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import type { RunFactReport } from '../../../types/run-facts';
 
 const CREATED: string[] = [];
@@ -26,8 +27,7 @@ afterAll(() => {
 
 function evidenceProject(name: string): string {
   const root = createProjectFixture({ name });
-  fs.mkdirSync(path.join(root, '.harness', 'evidence'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.harness', 'evidence', 'test.log'), 'ok');
+  writePassedVerificationEvidence(root);
   return root;
 }
 

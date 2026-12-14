@@ -7,7 +7,8 @@
 
 import { ConstraintChecker, checkConstraint } from '../checker';
 import type { ConstraintContext } from '../../../types/constraint';
-import { rmSync, mkdtempSync, mkdirSync, writeFileSync } from 'fs';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
+import { rmSync, mkdtempSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -33,8 +34,7 @@ describe('ConstraintChecker', () => {
     it('should check no_completion_without_verification', async () => {
       // harness#183：验证证据 = .harness/evidence 落盘（独立链路），不再是 context flag
       const withEvidence = join(tempDir, 'with-evidence');
-      mkdirSync(join(withEvidence, '.harness', 'evidence'), { recursive: true });
-      writeFileSync(join(withEvidence, '.harness', 'evidence', 'test.log'), 'ok');
+      writePassedVerificationEvidence(withEvidence);
       const withoutEvidence = join(tempDir, 'without-evidence');
       mkdirSync(withoutEvidence, { recursive: true });
 
@@ -95,8 +95,7 @@ describe('ConstraintChecker', () => {
   describe('Helper functions', () => {
     it('should check single constraint via checkConstraint', async () => {
       const withEvidence = join(tempDir, 'helper-with-evidence');
-      mkdirSync(join(withEvidence, '.harness', 'evidence'), { recursive: true });
-      writeFileSync(join(withEvidence, '.harness', 'evidence', 'test.log'), 'ok');
+      writePassedVerificationEvidence(withEvidence);
       const context: ConstraintContext = {
         operation: 'code_implementation',
         projectPath: withEvidence,

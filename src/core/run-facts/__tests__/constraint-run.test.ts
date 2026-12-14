@@ -19,13 +19,13 @@ import { createRunFactory } from '../run-factory';
 import { runConstraintChecks } from '../constraint-run';
 import { TEMPLATES } from '../../constraints/checkers';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import { ConstraintViolationError } from '../../../types/constraint';
 
 /** 有验证证据、changedFiles 显式 []（真无变更）的项目：error 域全 pass */
 function evidenceProject(name: string): string {
   const root = createProjectFixture({ name });
-  fs.mkdirSync(path.join(root, '.harness', 'evidence'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.harness', 'evidence', 'test.log'), 'ok');
+  writePassedVerificationEvidence(root);
   return root;
 }
 

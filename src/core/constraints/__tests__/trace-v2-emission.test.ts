@@ -20,6 +20,7 @@ import type { MergedConstraintsConfig } from '../../../types/project-config';
 import type { ExecutionTrace } from '../../../types/trace';
 import type { ReasonCode } from '../../../types/run-facts';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 
 /** app 约束（file-exists 模板：确定性 pass/fail，不依赖 git） */
 function fileExistsConstraint(id: string, rel: string, severity: 'error' | 'warning' = 'error'): Constraint {
@@ -51,8 +52,9 @@ describe('trace v2 落盘形状（ADR-0046）', () => {
     // .harness/evidence 有证据 + changedFiles 未接线 → 走 ChangedFilesNotWired 降级 skip
     const root = createProjectFixture({
       name: 'trace-v2-mixed',
-      files: { 'README.md': '# x\n', '.harness/evidence/run.txt': 'ok\n' },
+      files: { 'README.md': '# x\n' },
     });
+    writePassedVerificationEvidence(root);
     const traces: ExecutionTrace[] = [];
     const checker = new ConstraintChecker(makeRecorder(traces), undefined, undefined, RUN_META);
 

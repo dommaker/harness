@@ -4,17 +4,18 @@
  * 确保 task.passes 字段只能通过测试结果修改
  * 禁止 Agent 自评通过
  *
- * 「过了没」的判定依据不在本文件：唯一入口是 test-output.ts 的 judgeTestRun（ADR-0014）
+ * 「过了没」的判定依据不在本文件：唯一入口是 test-output.ts 的 judgeTestRun（ADR-0014）。
+ * 证据落盘不在本文件：成功 = verification/record.ts 的 runAndRecord 写结构化
+ * JSON 记录（.harness/evidence/test-*.json），失败 = 失败诊断写
+ * .harness/evidence/failed/（旧 log 形状，人审排查用，不构成成功证据）。
  */
 
-import { execAsync } from '../../utils/exec';
-import { judgeTestRun } from './test-output';
 import { readPackageJson } from '../../utils/package-json';
 import { errorMessage } from '../../utils/error';
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import { EVIDENCE_DIR_REL } from '../../types/passes-gate';
+import { runAndRecord } from '../verification/record';
 import type {
   PassesGateConfig,
   TaskTestResult,
@@ -150,6 +151,10 @@ export class PassesGate {
 
   /**
    * 运行测试
+   *
+   * 执行与记录收在 verification/record.ts 的 runAndRecord：退出码来自执行器
+   * 自己的观察；判过才写结构化成功记录（test-*.json），判负只写失败诊断
+   * （failed/failed-*.log）——失败输出不再与成功证据同形（P0 修复）。
    */
   private async runTest(workDir: string, command?: string): Promise<TaskTestResult> {
     const testCommand = command || this.config.testCommand || await detectTestCommand(workDir);
@@ -165,53 +170,21 @@ export class PassesGate {
       };
     }
 
-    let exitCode = 0;
-    let output = '';
-
-    try {
-      const result = await execAsync(testCommand, {
-        cwd: workDir,
-        maxBuffer: 10 * 1024 * 1024, // 10MB buffer
-      });
-      output = result.stdout + result.stderr;
-    } catch (error) {
-      // 非零退出（超时 / buffer 溢出等执行失败也落这里）：判定依据就是退出码，文本不参与。
-      // exec 的 rejection 形状是 Error & { code?, stdout?, stderr? }，逐字段窄化取数
-      const execError = error as { code?: unknown; stdout?: unknown; stderr?: unknown };
-      exitCode = typeof execError.code === 'number' ? execError.code : 1;
-      output = (typeof execError.stdout === 'string' ? execError.stdout : '')
-        + '\n' + (typeof execError.stderr === 'string' ? execError.stderr : '');
-    }
-
-    const { passed, failures } = judgeTestRun({
-      exitCode,
-      output,
+    const run = await runAndRecord({
+      command: testCommand,
+      cwd: workDir,
+      evidenceDir: path.join(workDir, EVIDENCE_DIR_REL),
       allowPartialPass: this.config.allowPartialPass,
     });
 
     return {
-      passed,
+      passed: run.passed,
       command: testCommand,
-      output,
-      failures,
+      output: run.output,
+      failures: run.failures,
       timestamp,
-      evidence: await this.generateEvidence(workDir, output),
+      evidence: run.recordPath ?? run.diagnosticPath,
     };
-  }
-
-  /**
-   * 生成测试证据
-   */
-  private async generateEvidence(workDir: string, output: string): Promise<string> {
-    const evidenceDir = path.join(workDir, EVIDENCE_DIR_REL);
-    await fs.mkdir(evidenceDir, { recursive: true });
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const evidenceFile = path.join(evidenceDir, `test-${timestamp}.log`);
-
-    await fs.writeFile(evidenceFile, output);
-
-    return evidenceFile;
   }
 
 }

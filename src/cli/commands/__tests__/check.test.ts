@@ -20,6 +20,7 @@ import { check, listLaws } from '../check';
 import { captureIO, type CapturingIO } from '../../command-contract';
 import type { HarnessState, StateIO } from '../../state-io';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
+import { buildRecord, digestCommand, sanitizeCommand } from '../../../core/verification/evidence';
 import {
   createGitEvidence,
   realGitCommandRunner,
@@ -77,11 +78,25 @@ function passTraces(dir: string, lines = 1): void {
 }
 
 /**
- * 真验证证据（harness#183）：.harness/evidence 落盘一条测试输出（未跟踪，不进 diff）。
- * traces.log 不再充当验证证据（其唯一写入方是约束检查自身，语义循环已拆除）。
+ * 真验证证据（harness#183 + 2026-12-14 P0 修复）：.harness/evidence 落盘一条
+ * status='passed' 的结构化验证记录（写方 buildRecord 同形状，未跟踪，不进 diff）。
+ * traces.log 不再充当验证证据（其唯一写入方是约束检查自身，语义循环已拆除）；
+ * 旧 .log 输出也不再构成成功证据（checker 只认结构化记录）。
  */
 function passEvidence(dir: string): void {
-  write(dir, '.harness/evidence/test-fixture.log', '1 passed\n');
+  const resolvedCommand = 'npm test';
+  const record = buildRecord({
+    subject: {
+      kind: 'local-execution',
+      invocationId: `test-command:${digestCommand(sanitizeCommand(resolvedCommand))}`,
+    },
+    resolvedCommand,
+    outcome: { status: 'passed', exitCode: 0 },
+    executionPath: 'passes-gate',
+    startedOn: new Date('2026-12-14T00:00:00.000Z'),
+    finishedOn: new Date('2026-12-14T00:00:01.000Z'),
+  });
+  write(dir, '.harness/evidence/test-fixture.json', JSON.stringify(record, null, 2) + '\n');
 }
 
 /**
@@ -142,6 +157,12 @@ function recordingEvidence(projectPath: string): {
     },
     stagedDiffAvailable: () => shared.stagedDiffAvailable(),
     changedFileNamesAvailable: (staged: boolean) => shared.changedFileNamesAvailable(staged),
+    untrackedFileNames: () => {
+      requests.push('untrackedFileNames');
+      return shared.untrackedFileNames();
+    },
+    untrackedFileNamesIncludingHarness: () => shared.untrackedFileNamesIncludingHarness(),
+    untrackedFileNamesAvailable: () => shared.untrackedFileNamesAvailable(),
   };
   return { evidence, requests, commands };
 }
@@ -197,7 +218,7 @@ describe('check command（真 git fixture）', () => {
       // reason 携带证据行（harness#119 证据通道），前缀比对即可
       expect(result.kind).toBe('fail');
       expect(result.kind === 'fail' && result.reason).toContain(
-        'check error: 禁止无验证声明完成，必须有晚于最新变更的验证证据（.harness/evidence）'
+        'check error: 禁止无验证声明完成，必须有晚于最新变更的验证证据（.harness/evidence 结构化记录）'
       );
     });
 

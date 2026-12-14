@@ -10,10 +10,11 @@ import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
 import {
   ConstraintChecker,
   checkConstraint,
-  checkConstraints,
 } from '../checker';
+import { checkConstraints } from '../quick';
 import { buildCheckEnv } from '../checkers';
 import type { ConstraintContext } from '../../../types/constraint';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -53,8 +54,7 @@ describe('ConstraintChecker - 补充覆盖', () => {
   const evidenceFixtures: string[] = [];
   function projectWithEvidence(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-evidence-'));
-    fs.mkdirSync(path.join(dir, '.harness', 'evidence'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.harness', 'evidence', 'test.log'), 'ok');
+    writePassedVerificationEvidence(dir);
     evidenceFixtures.push(dir);
     return dir;
   }

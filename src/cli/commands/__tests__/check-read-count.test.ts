@@ -15,6 +15,7 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { check } from '../check';
 import { captureIO, type CapturingIO } from '../../command-contract';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 
 type ReadCall = { file: string; via: 'readFileSync' | 'open' };
 
@@ -94,7 +95,7 @@ function fixtureRepo(): string {
   git(dir, 'add', '--', 'src/existing.ts');
   // harness#183：真验证证据（.harness/evidence 落盘，须在变更之后写 → mtime 更新）；
   // readdir/stat 不经本套件的读取计数器，冻结表不变
-  write(dir, '.harness/evidence/test-fixture.log', '1 passed\n');
+  writePassedVerificationEvidence(dir);
   return dir;
 }
 
@@ -135,6 +136,7 @@ describe('一次 check 的文件读取计数闸（ADR-0023 决策 5 ①）', () 
       [
         // —— 一次运行一份：本 ADR 的承诺面 ——
         ['.harness/config.yml', 1],
+        ['.harness/evidence/test-passed.json', 1],
         ['CAPABILITIES.md', 1],
         ['.harness/logs/traces.log', 1],
         ['.harness/.state.json', 1], // ADR-0026：智能提示经 StateIO 读状态，恰一次

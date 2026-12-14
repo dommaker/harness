@@ -29,7 +29,7 @@ npx @dommaker/harness check
 **作为库使用**：
 
 ```typescript
-import { checkConstraints, getAllConstraints } from '@dommaker/harness';
+import { checkConstraints, collectConstraintFacts, getAllConstraints } from '@dommaker/harness';
 
 // Agent 启动前检查
 await checkConstraints({
@@ -37,6 +37,15 @@ await checkConstraints({
   taskDescription: '重构用户认证模块',
   projectPath: '/path/to/project',
 });
+
+// 报告/HTTP/MCP 消费方读取结构化事实；缺省 source='library'
+const report = await collectConstraintFacts({
+  operation: 'code_implementation',
+  taskDescription: '重构用户认证模块',
+  projectPath: '/path/to/project',
+  changedFiles: [],
+});
+// report.items[] 携带五轴事实与非空人读 message；evaluationComplete=false 时不得放行，核心不返回 allowed/canProceed。
 
 // 获取约束元数据
 const meta = await import('child_process').then(cp =>
@@ -56,7 +65,7 @@ const meta = await import('child_process').then(cp =>
 
 - channel='gate'（缺省，ADR-0035）的约束每条必须带真实 checker（注册表闭环，引用未注册 checker 构建报错；ADR-0041 Phase 4：`Constraint.kind` 单值字段出清）；`capability_sync`/`docs_freshness`/`context_doc_sync` 为存在性探测——项目未采用对应约定文件时 skip（不阻断、不计 pass/fail）。
 - ADR-0029：三层命名（Iron Laws / Guidelines / Prompts）废弃，纯文本提示层（prompt 类约束 + promptInjection 注入 + HARNESS_CONSTRAINTS 注入段与漂移校验）整体关停，文本规则由消费方手写治理段承接；项目自定义纯文本约束（custom-constraints / scenes）随之一并退役。
-- 生效集由 `getEffectiveConstraints(projectRoot)` 统一计算：内置 → preset 裁剪 → config.yml 禁用。`harness check`、包根快捷函数（`checkConstraints`/`collectConstraints` 缺省）与 `ProjectHarness` 全部走同一 merged config 链路与同一装配（ADR-0044：入口装配分叉已收口，不再有「走库函数拿到裸内置集」的裂缝）。
+- 生效集由 `getEffectiveConstraints(projectRoot)` 统一计算：内置 → preset 裁剪 → config.yml 禁用。`harness check` 与包根快捷函数（`checkConstraints`/`collectConstraints`/`collectConstraintFacts`）走同一 merged config 链路和 `createRun` 装配。
 
 约束定义按 severity 分组维护在数据文件中（`src/core/constraints/definitions/{errors,warnings}.ts`），检查逻辑在 `checkers/` 目录按规则独立实现。完整约束列表见 [CAPABILITIES.md](CAPABILITIES.md)。
 
@@ -134,7 +143,7 @@ preset: standard  # strict | standard | relaxed（relaxed 仅启用 2 条核心�
 | 模块 | 说明 |
 |------|------|
 | 约束引擎 | severity/channel 显式约束 + 生效集合并（`getEffectiveConstraints`）+ checker 分发 |
-| 统一事实层 | `createProjectHarness(options)`：两个窄执行入口（`checkConstraints`/`validateCheckpoints`），只返回五轴事实（execution/finding/severity + ReasonCode），核心不报 allowed/canProceed；`readConstraintCatalog`/`getExecutablePolicy` 登记名册/可执行策略双视图（ADR-0044） |
+| 运行事实 | check/report 共用 `createRun` 装配；trace 与检查报告使用 execution/finding/severity + ReasonCode，核心不返回业务放行结论 |
 | 知识引擎 | 约束退役 → KnowledgeStore 沉淀（规则原文 + 原因 + 历史统计），可检索、可追溯 |
 | 门禁系统 | 6 种门禁：验收/性能/安全/契约/审查/命令（另有测试门控命令 passes-gate） |
 | 检查点验证 | 项目在 checkpoints.yml 自声明的通用检查项（13 种 check type），由 `harness validate` 执行；与门禁的分工见 ADR-0036 |
@@ -146,7 +155,7 @@ preset: standard  # strict | standard | relaxed（relaxed 仅启用 2 条核心�
 ```
 src/
 ├── core/constraints/       # 约束定义（definitions/{errors,warnings}）+ checkers/ + 使用统计
-├── core/run-facts/         # 统一事实层（ADR-0044）：RunFactory 装配 + ProjectHarness 双入口 + 双视图
+├── core/run-facts/         # 一次运行的装配、约束/检查点执行与事实映射
 ├── core/effective-constraints.ts  # 生效集唯一来源（内置→preset→config）
 ├── core/validators/        # 检查点校验器（check-handlers/）
 ├── cli/                    # CLI 命令实现（sync-docs/ 模块族等）

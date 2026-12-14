@@ -7,8 +7,7 @@
 - `verifyTddChain(commits, config)`（`tdd-chain.ts`）——实现 commit 须带 trailer `Tested-By: <sha>`（`TESTED_BY_RE` 写死）；被引 sha 须在本提交集内、位置在前、文件清单命中 test_globs；`Tests: none`（`TESTS_NONE_RE`）→ waiver；纯测试/纯非代码 commit 天然免检
 - `verifyPhaseFormat(commits, config)`（`phase-format.ts`）——非 merge commit subject 命中 `PHASE_SUBJECT_RE`（`^phase\([a-z0-9-]+\):\s+\S`，写死）；merge commit 记违规（`CommitInput.isMerge` 优先，缺省 subject 启发式）
 - `CompletionCheckersConfig`（`types.ts`）——enabled 总开关 / checkers 各开关 / testGlobs / noncodeGlobs；协议格式不进配置
-- `classifyCommitFiles` / `resolveGlobs`（`classify.ts`）——文件分类，tdd-chain 与 phase-format 共享口径
-- `matchGlob` / `matchAnyGlob` / `DEFAULT_TEST_GLOBS` / `DEFAULT_NONCODE_GLOBS`（`glob-match.ts`）——轻量 glob 匹配（`**`/`*`/`?`）；glob→正则正本在 `utils/glob-match.ts`（core templated 共用）
+- `classifyCommitFiles` / `resolveGlobs`（`classify.ts`）——文件分类与默认 glob，tdd-chain 与 phase-format 共享口径；glob→正则正本在 `utils/glob-match.ts`（core templated 共用）
 
 ## 依赖关系
 - 依赖 `src/utils/`（glob-match 正本）；其余自包含纯函数

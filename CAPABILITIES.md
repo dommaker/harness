@@ -10,7 +10,7 @@ check, validate, passes-gate, init, report, status, spec, acceptance, performanc
 ## Quality Gates (6)
 AcceptanceGate, CommandGate, ContractGate, PerformanceGate, ReviewGate, SecurityGate
 
-统一 Gate 接口（G1，H4）：`Gate{id, evaluate(ctx)}` → `GateDecision` 三态 deny | abstain | ask；`GateResult` 保留为报告结构。定义↔实现闭环由 `src/gates/__tests__/definitions.test.ts` 断言（定义 id 双向对齐、CLI 实现引用可解析、Gate 接口形状）。6 个门禁 CLI 命令的判定一律穿过 `evaluate()`，`GateDecision → CommandResult` 的映射与失败措辞收在 `src/cli/gate-command.ts` 一处（架构评审候选1）。链执行器 `runGates` 已随 #199（ADR-0038「CLI 可达 ≠ 导出理由」）删除——链级无生产调用方，#115 复开点随之失效；聚合语义（deny 单调不可被下游改回 allow、ask 枚举预留 fail-closed = deny、决策浅冻结）正本在 `src/gates/CONTEXT.md`「决策契约」。Gate 类与 `create*` 工厂同轮收回内部（CLI 经实现文件直引，公共面不再导出）。checker-as-guard 接线点 `createCheckerGate(check)` 已随 ADR-0041 Phase 1 删除（双仓零消费者）。6 个门禁 CLI 命令由 `GATE_DEFINITIONS` 注册表驱动生成，命令名/别名/选项兼容。
+六个门禁各自实现 `id` 与真实 `check()`/`scan()` 方法，`passed=false` 到 `CommandResult` 的映射与失败措辞收在 `src/cli/gate-command.ts` 一处；定义↔实现闭环由 `src/gates/__tests__/definitions.test.ts` 断言（定义 id 双向对齐、CLI 实现引用可解析、入口形状）。链执行器与没有生产消费者的决策包装均已删除；门禁类与工厂只供内部 CLI 直引，不从包根导出。6 个门禁 CLI 命令由 `GATE_DEFINITIONS` 注册表驱动生成，命令名/别名/选项兼容。
 
 ## Constraint Model (severity 显式, ADR-0029)
 - check (7)：severity 写死在定义上——errors (3) 违规阻断；warnings (4) 违规告警。channel='gate'（缺省）的约束必须带真实 checker，注册表闭环（ADR-0041 Phase 4：`Constraint.kind` 单值字段出清，通道判定走 `isGateConstraint`）。（ADR-0029：三层命名与 kind 二元模型废止，纯文本提示层（prompt 类 9 条 + promptInjection/injectPrompt/appliesTo 字段 + 注入段渲染/漂移校验）整体关停，文本规则由消费方手写治理段承接）
@@ -22,20 +22,20 @@ AcceptanceGate, CommandGate, ContractGate, PerformanceGate, ReviewGate, Security
 ## Effective Constraints
 getEffectiveConstraints(projectRoot)：全仓唯一生效集来源——内置 → preset 裁剪 → config.yml 禁用。check 与外部消费者全部消费它。lintEffectiveConfig 提供 unknownIds 诊断。
 
-## Run Facts / ProjectHarness (ADR-0044)
-`createProjectHarness(options)`：对外唯一约束执行 Module，公共 Interface 只有 `checkConstraints(request)` 与 `validateCheckpoints(request)` 两个执行入口，只返回五轴事实报告（`RunFactReport`/`CheckFact` = execution/finding/severity + ReasonCode；核心不报 allowed/canProceed——政策决定属消费方 Adapter）。内部 RunFactory 统一装配 merged config/GitEvidence/RunEnv/command policy/trace/runId/policyHash（不进包根公共面、不依赖 CLI、不 value-import monitoring）；CLI check/validate/report 与包根快捷函数同链。`validateCheckpoints` 复用 CheckpointValidator，支持显式 checkpoints 与默认 `.harness/checkpoints.yml`。`readConstraintCatalog`（gate/workflow/discipline 登记名册全量）与 `getExecutablePolicy`（仅 gate 通道可执行策略）双逻辑视图。skip 机器可读分类：ConventionAbsent→not_applicable（不阻断），证据缺失/未接线/同刻→unknown（required 不保持 passed=true），read-only→not_run；checker 崩溃隔离为 failed 事实（与对象违规分离）
+## Run Facts
+`createRun(options)` 统一装配 merged config、GitEvidence、RunEnv、command policy、trace、runId 与 policyHash；CLI check/validate/report 和包根快捷函数共用。包根 `collectConstraintFacts(context, options)` 以 collect 模式返回版本化 `RunFactReport`（`source` 缺省 `library`，支持 `customConfig`/`onTrace`），只报告执行与检查结果，不返回 `allowed/canProceed`。约束报告把结果映射为 execution/finding/severity + ReasonCode + 非空人读 message（fail 规则文案 / skip 原因 / checker 故障详情，空值省略）；检查点命令直接返回 `CheckpointResult`，不额外生成第二份事实报告。skip 机器可读分类：ConventionAbsent→not_applicable，证据缺失/未接线/同刻→unknown，read-only→not_run；checker 崩溃隔离为 failed，与对象违规分离。
 
 ## Constraint Usage Report
 buildConstraintsUsageReport：check 约束统计表（ADR-0046 五轴分列 total/pass/fail/not_applicable/unknown/not_run/failed + evaluated 分母 = pass+fail+unknown、fail 率、首末触发）、四类退役候选诊断（零触发/零拦截/不可评估/高噪——**退休反证：unknown/failed/not_run 永不产生 unevaluable 候选**，进集成健康面）、trace 基线（按 schemaVersion v1/v2 与 source 分开 + 真实字节）；report 与 retire 共用此数据层，只读。
 
 ## Trace & Governance Baseline (ADR-0046)
-trace v2 行（schemaVersion=2）：五轴 execution/finding/reasonCode + runId/source + changedFilesCount（反激励信号），旧字段保留兼容；读取侧 normalizeTraceOutcome 统一归一（v1 行按 result+reasonCode 映射，裸 skip→not_applicable，词表外 reasonCode→unknown 兜底），混合文件一套数字。机器可读基线面：`constraints report --json-output`/`--export`（内嵌 harness-constraints-baseline/v1 JSON 块）/`status`/`report`（run 段：generationAdvances 真值、cacheHitRate='unknown' 缺口明示）；trace 写入延迟 = 写进程内 TraceCollector.getWriteStats()，读侧 absent 不伪造 0；知识写锁指标由 KnowledgeStore.getWriteStats() 提供（ADR-0043），不重复采集。治理事件 JSONL（`.harness/logs/governance-events.log`）：disable/reactivate 落盘 rule-disabled/rule-reactivated；override-granted 只定形状无生产者（缺口明示，不得声称已上线受控）。
+trace v2 行（schemaVersion=2）：五轴 execution/finding/reasonCode + runId/source + changedFilesCount（反激励信号），旧字段保留兼容；读取侧 normalizeTraceOutcome 统一归一（v1 行按 result+reasonCode 映射，裸 skip→not_applicable，词表外 reasonCode→unknown 兜底），混合文件一套数字。机器可读基线面：`constraints report --json-output`/`--export`（内嵌 harness-constraints-baseline/v1 JSON 块）/`status`/`report`（run 段：generationAdvances 真值、cacheHitRate='unknown' 缺口明示）。治理事件 JSONL（`.harness/logs/governance-events.log`）：disable/reactivate 落盘 rule-disabled/rule-reactivated；未实现的 override 机制不预留事件形状。
 
 ## Monitoring
 TraceCollector, TraceAnalyzer
 
 ## Knowledge Infrastructure
-KnowledgeStore, KnowledgeLifecycle (per-mode: rule/reference/context/signal), KnowledgeIngest, KnowledgeQuery (queryByMode, consume), KnowledgeAudit (7-dimension quality audit, 健康面唯一正本——ADR-0041 Phase 4：KnowledgeLinter / KnowledgeHealthScorer / ReferenceTracker 已删), KnowledgeIndexGenerator (single-file grep index, 76-96% output reduction), SDDIndexGenerator (scans docs/sdd/*/requirement.md, generates docs/sdd/_index.md)
+KnowledgeStore, KnowledgeLifecycle (per-mode: rule/reference/context/signal), KnowledgeIngest, KnowledgeQuery (query, search), KnowledgeAudit (7-dimension quality audit, 健康面唯一正本——ADR-0041 Phase 4：KnowledgeLinter / KnowledgeHealthScorer / ReferenceTracker 已删), KnowledgeIndexGenerator (single-file grep index, 76-96% output reduction), SDDIndexGenerator (scans docs/sdd/*/requirement.md, generates docs/sdd/_index.md)
 
 ## Agent Infrastructure
 AgentLifecycle (idle→running→completed/failed)

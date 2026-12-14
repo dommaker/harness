@@ -4,8 +4,8 @@
 通用工程约束框架的 TypeScript 核心代码。定义约束系统、检查点验证、质量门控、知识基础设施。
 
 ## 入口与内部 barrel
-- `index.ts`: 包根显式公共导出清单（ADR-0003，禁 `export *`；禁令范围 = src 下全部目录 barrel，闸 = `src/__tests__/sub-barrels-explicit.test.ts`，豁免逐文件记名）
-- `presets/index.ts` / `context/index.ts`: 仍有生产消费者的内部 barrel；package 的 `./core` / `./presets` / `./context` 子路径入口已随 ADR-0042 删除，公共编程入口只有包根（`core/index.ts` 同轮删除）
+- `index.ts`: 包根显式公共导出清单（ADR-0003，禁 `export *`；禁令范围 = src 下全部目录 barrel，闸 = `src/__tests__/sub-barrels-explicit.test.ts`，豁免逐文件记名）。约束检查公共出口包括旧结果 `checkConstraints`/`collectConstraints` 与只读事实 `collectConstraintFacts`（版本化 `RunFactReport`，不产出业务放行结论）
+- 目录 `index.ts` 仅用于真正有多条仓内实现入口的模块；包根与仓内调用均优先直引实现文件。package 的 `./core` / `./presets` / `./context` 子路径入口已随 ADR-0042 删除，公共编程入口只有包根。agents/context/knowledge/bootstrap/presets/release 等纯转发 barrel 已删
 - `pretool-use-hook.ts`: provider PreToolUse 执法脚本（stdin JSON → CommandGate block 级 exit 2，fail-open），编译产物 dist/pretool-use-hook.js 随包出厂，provider hook 配置直接指向包内路径；命中（block/warn/audit）写审计 trace 到 traces.log（汇总 constraintId `command-gate`，evidence 只记规则 id + 命令首 token，留痕失败 fail-open）；非 Bash 工具事件（Edit/Write/apply_patch/MCP）只留痕不拦截（constraintId `tool-event:<tool>`，拦截归 codex 沙箱）。裁决与历史见 ADR-0031
 
 ## 目录
@@ -24,9 +24,9 @@
 | presets/ | 预设纯数据（strict/standard/relaxed） |
 | release/ | 发布物完整性自检（integrity.ts，从包声明面推导关键发布物清单） |
 | sdd/ | SDD 索引生成（扫 docs/sdd/*/requirement.md → _index.md；布局与字段约定见 docs/sdd.md；与 knowledge/index-generator 平行不合并是刻意分工，裁决见 knowledge/CONTEXT.md） |
-| types/ | 公共类型（checkpoint / command-definition / command-execution-policy / command-io / constraint / cso / failure / gate / passes-gate / project-config / spec / trace） |
+| types/ | 公共类型（checkpoint / command-definition / command-execution-policy / command-io / constraint / cso / failure / gate / passes-gate / project-config / run-facts / spec / trace） |
 | utils/ | 共享工具（exec / jsonl / json-doc / file-walk / frontmatter / numeric-flag / package-json / package-version / detect-source-roots / glob-match / attempt / clip / diff-parse / guards / log-rotate / yaml-edit / yaml / text / error / date） |
-| test-setup/ | 测试夹具层：`project-fixture` 构造临时项目根（config/traces/files 声明式落盘，非缺省根显式 opt-out）、`mkdtemp-cleanup` 统一回收 |
+| test-setup/ | 测试夹具层（不参与构建）：`project-fixture` 构造临时项目根，`mkdtemp-cleanup` 统一回收，`capture-io` 提供输出捕获，`source-files` 提供测试源码清单 |
 
 ## 依赖关系
 - `src/core/` 下行面 = `src/presets/`、`src/types/`、`src/utils/`（对 cli/gates/monitoring/knowledge 等零值导入，type-only 允许；方向由 `src/__tests__/layering.test.ts` 的 DOWNSTREAM 登记 + eslint `no-restricted-imports` 锁死）
@@ -40,9 +40,8 @@
 | 术语 | 定义 |
 |------|------|
 | 插件 | harness 扩展点统称 = checker / 门禁(Gate) / 命令(CLI)；非运行时插件容器——harness 是文件驱动 CLI、无常驻进程。hook 一族已退出扩展点统称（ADR-0027/#170 删 hooks 管线面，组合根目录后正名 `src/bootstrap/`） |
-| Gate（门禁） | 统一守卫接口 `Gate{id, evaluate(ctx)}` → `GateDecision`；统一的是决策协议（id/三态），执行细节私有 |
-| GateDecision | 三态决策 `deny \| abstain \| ask`；deny 单调（下游不可改回 allow）、ask 枚举预留 fail-closed = deny |
-| GateResult | 报告结构（gate/passed/message/details/timestamp/duration），保留为报告层，不作决策 |
+| Gate（门禁） | 各实现提供 `id` 与真实 `check()`/`scan()` 方法；CLI 直接按报告的 `passed` 映射成败 |
+| GateResult | 报告结构（gate/passed/message/details/timestamp/duration） |
 | 守卫 guard | 仅 dsh 借鉴语境（工具管线单调守卫），不进入 harness 命名 |
 | 回滚 | 分工：版本化回退（单段——yml 数据文件 git 版本化，删段恢复）+ 提案回滚（多段 inverse） |
 | 文件驱动 CLI | yml 状态真值 + 一次性进程、无常驻生命周期；故不引 dispose 链（止步档 1） |

@@ -195,9 +195,6 @@ const RELATIVE_PATH_DEFAULT_EXEMPTIONS: Record<string, string> = {
   'src/core/verification/evidence.ts':
     'VerificationExecutionPath 类型与常量声明的是**受控执行路径标识**（passes-gate/studio-verify 等），' +
     '不是文件系统路径；不涉及 cwd 解析。',
-  'src/core/verification/record.ts':
-    'executionPath 字段声明的是**受控执行路径标识**（passes-gate），不是按 cwd 解析的默认路径；' +
-    '真实执行根由 RunAndRecordOptions.cwd 显式传入。',
   'src/test-setup/verification-evidence.ts':
     '测试夹具辅助函数：fileName 默认值为证据文件相对名，真实落盘根由 projectRoot 参数显式传入；' +
     '不存在 -p 半失效路径。',

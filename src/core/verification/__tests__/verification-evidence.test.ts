@@ -9,7 +9,7 @@
  * - sanitizeCommand 最小脱敏：敏感旗标/环境变量的值打码，digest 按脱敏口径算
  */
 
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -100,6 +100,62 @@ describe('runAndRecord（唯一成功记录写方）', () => {
     }
   });
 
+  it('受控执行器判过：记录实际执行路径，不另起 shell 命令', async () => {
+    const evidenceDir = path.join(dir, '.harness', 'evidence');
+    let calls = 0;
+    const run = await runAndRecord({
+      command: 'pnpm exec vitest run',
+      cwd: dir,
+      evidenceDir,
+      executionPath: 'studio-wu',
+      execute: async () => {
+        calls++;
+        return { stdout: 'sandbox passed', stderr: '' };
+      },
+    });
+
+    expect(calls).toBe(1);
+    expect(run.passed).toBe(true);
+    const read = readVerificationEvidence(run.recordPath!);
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.record.executionPath).toBe('studio-wu');
+      expect(read.record.invocation.resolvedCommand).toBe('pnpm exec vitest run');
+    }
+  });
+
+  it('同一毫秒连续成功也保留两条独立记录', async () => {
+    jest.useFakeTimers().setSystemTime(T1);
+    try {
+      const evidenceDir = path.join(dir, '.harness', 'evidence');
+      const execute = async () => ({ stdout: 'passed', stderr: '' });
+      await runAndRecord({ command: 'check one', cwd: dir, evidenceDir, execute });
+      await runAndRecord({ command: 'check two', cwd: dir, evidenceDir, execute });
+
+      expect(fs.readdirSync(evidenceDir).filter(f => f.endsWith('.json'))).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('best-effort 落盘失败不篡改执行结论，也不伪报记录路径', async () => {
+    const evidenceDir = path.join(dir, 'blocked');
+    fs.writeFileSync(evidenceDir, 'not-a-directory');
+
+    const run = await runAndRecord({
+      command: 'pnpm exec vitest run',
+      cwd: dir,
+      evidenceDir,
+      executionPath: 'studio-wu',
+      evidenceWritePolicy: 'best-effort',
+      execute: async () => ({ stdout: 'passed', stderr: '' }),
+    });
+
+    expect(run.passed).toBe(true);
+    expect(run.recordPath).toBeUndefined();
+    expect(run.writeError).toBeDefined();
+  });
+
   it('真跑命令判负：只写失败诊断（failed/ 子目录），零成功记录', async () => {
     const evidenceDir = path.join(dir, '.harness', 'evidence');
     const run = await runAndRecord({
@@ -119,6 +175,22 @@ describe('runAndRecord（唯一成功记录写方）', () => {
     const diagnostic = fs.readFileSync(run.diagnosticPath!, 'utf8');
     expect(diagnostic).toContain('exitCode: 1');
     expect(diagnostic).toContain('1 failed');
+  });
+
+  it('执行器无法启动或超时：只落含原因的诊断，不产生成功记录', async () => {
+    const evidenceDir = path.join(dir, '.harness', 'evidence');
+    const run = await runAndRecord({
+      command: 'pnpm exec vitest run',
+      cwd: dir,
+      evidenceDir,
+      executionPath: 'studio-wu',
+      execute: async () => { throw new Error('command timed out'); },
+    });
+
+    expect(run.passed).toBe(false);
+    expect(run.exitCode).toBe(1);
+    expect(fs.readdirSync(evidenceDir).filter(f => f.endsWith('.json'))).toHaveLength(0);
+    expect(fs.readFileSync(run.diagnosticPath!, 'utf8')).toContain('command timed out');
   });
 
   it('非零退出但输出无失败计数：照样只落诊断，不产生成功记录', async () => {

@@ -223,6 +223,25 @@ export {
 } from './core/validators';
 
 // ========================================
+// 结构化验证证据（真实执行 + 成功记录 / 失败诊断分离）
+// ========================================
+export { runAndRecord } from './core/verification/record';
+export type {
+  RunAndRecordOptions,
+  RunAndRecordResult,
+  VerificationExecutionResult,
+  VerificationExecutor,
+} from './core/verification/record';
+export type {
+  VerificationEvidence,
+  VerificationExecutionPath,
+  VerificationInvocation,
+  VerificationOutcome,
+  VerificationStatus,
+  VerificationSubject,
+} from './core/verification/evidence';
+
+// ========================================
 // 监控（Execution Trace 收集/分析/轮转备份清理）
 // ========================================
 export {

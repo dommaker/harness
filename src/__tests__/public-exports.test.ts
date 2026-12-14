@@ -82,6 +82,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'renderProposalMarkdown',
   'restoreConfig',
   'retireConstraint',
+  'runAndRecord',
   'updateRequiredDirs',
   'verifyPhaseFormat',
   'verifyReleaseArtifacts',

@@ -13,9 +13,9 @@
  * - 失败诊断与成功证据物理分开：失败输出只落诊断位（`.harness/evidence/failed/`），
  *   不生成任何能被成功检查接受的记录
  *
- * 本模块是包内模块，不进 src/index.ts 导出面（对齐 test-output.ts 先例，
- * ADR-0022 公共面收缩同判据）。命令记录做最小化与脱敏：resolvedCommand 经
- * sanitizeCommand 收敛（敏感旗标值打码）后才进记录，digest 也按脱敏后口径算。
+ * 记录类型随 runAndRecord 经包根公开；buildRecord 等组装原语仍只在包内使用。
+ * 命令记录做最小化与脱敏：resolvedCommand 经 sanitizeCommand 收敛（敏感旗标值
+ * 打码）后才进记录，digest 也按脱敏后口径算。
  */
 
 import { createHash } from 'crypto';

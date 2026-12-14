@@ -1,9 +1,9 @@
 /**
  * 验证执行与记录落盘（runAndRecord）
  *
- * 唯一允许生成成功证据记录的写方：命令由本模块自己 exec，退出码来自执行器
- * 自己的观察（exec 的 resolve/reject + code 字段窄化），绝不接受调用方自报
- * exitCode=0——「调用方说跑过了」不构成证据。
+ * 唯一允许生成成功证据记录的写方：本模块调用默认 shell 或调用方受控执行器，
+ * 退出码来自执行观察（resolve/reject + code 字段窄化），绝不接受调用方以普通
+ * 字段自报 exitCode=0——「调用方说跑过了」不构成证据。
  *
  * 判定仍收口在 validators/test-output.ts 的 judgeTestRun（ADR-0014：退出码为主
  * + 文本交叉否决），本模块只做执行 + 记录，不另写判定 if。
@@ -18,6 +18,7 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
 import { execAsync } from '../../utils/exec';
 import { judgeTestRun } from '../validators/test-output';
 import {
@@ -30,7 +31,15 @@ import {
   SUCCESS_RECORD_EXT,
   SUCCESS_RECORD_PREFIX,
   type VerificationEvidence,
+  type VerificationExecutionPath,
 } from './evidence';
+
+export interface VerificationExecutionResult {
+  stdout: string;
+  stderr: string;
+}
+
+export type VerificationExecutor = () => Promise<VerificationExecutionResult>;
 
 /** runAndRecord 入参 */
 export interface RunAndRecordOptions {
@@ -46,8 +55,14 @@ export interface RunAndRecordOptions {
   subjectKind?: string;
   /** 允许部分通过（只作用于文本否决那一维，同 PassesGateConfig.allowPartialPass） */
   allowPartialPass?: boolean;
-  /** stdout/stderr 缓冲上限（缺省 10MB） */
+  /** stdout/stderr 缓冲上限（缺省 10MB，仅默认 shell 执行器使用） */
   maxBuffer?: number;
+  /** 受控执行路径；缺省 PassesGate */
+  executionPath?: VerificationExecutionPath;
+  /** 调用方受控执行器；缺省由 harness 经 execAsync 执行 command */
+  execute?: VerificationExecutor;
+  /** 证据写失败政策；缺省抛出，WU 可用 best-effort 保持执行结论不变 */
+  evidenceWritePolicy?: 'strict' | 'best-effort';
 }
 
 /** runAndRecord 出参：执行观察 + 落盘结果 */
@@ -67,6 +82,8 @@ export interface RunAndRecordResult {
   recordPath?: string;
   /** 判负时写出的失败诊断路径（不含成功记录） */
   diagnosticPath?: string;
+  /** best-effort 模式下被吞掉的落盘错误 */
+  writeError?: string;
 }
 
 /** 文件名时间戳段（与旧 test-*.log 同款口径，ISO 去冒号点号） */
@@ -81,15 +98,20 @@ export async function runAndRecord(options: RunAndRecordOptions): Promise<RunAnd
   let exitCode = 0;
   let output = '';
   try {
-    const result = await execAsync(options.command, { cwd: options.cwd, maxBuffer });
+    const result = options.execute
+      ? await options.execute()
+      : await execAsync(options.command, { cwd: options.cwd, maxBuffer });
     output = result.stdout + result.stderr;
   } catch (error) {
     // 非零退出（超时 / buffer 溢出等执行失败也落这里）：退出码取 exec 自己
     // 报的数字，取不到才归 1——观察值，不是调用方自报
     const execError = error as { code?: unknown; stdout?: unknown; stderr?: unknown };
     exitCode = typeof execError.code === 'number' ? execError.code : 1;
-    output = (typeof execError.stdout === 'string' ? execError.stdout : '')
-      + '\n' + (typeof execError.stderr === 'string' ? execError.stderr : '');
+    output = [
+      typeof execError.stdout === 'string' ? execError.stdout : '',
+      typeof execError.stderr === 'string' ? execError.stderr : '',
+      error instanceof Error ? error.message : String(error),
+    ].filter(Boolean).join('\n');
   }
 
   const finishedOn = new Date();
@@ -108,41 +130,46 @@ export async function runAndRecord(options: RunAndRecordOptions): Promise<RunAnd
     failures,
   };
 
-  if (passed) {
-    await fs.mkdir(options.evidenceDir, { recursive: true });
-    const record = buildRecord({
-      subject: {
-        kind: 'local-execution',
-        invocationId: `${options.subjectKind ?? 'test-command'}:${digestCommand(sanitizeCommand(options.command))}`,
-      },
-      resolvedCommand: options.command,
-      outcome: { status: 'passed', exitCode },
-      executionPath: 'passes-gate',
-      startedOn,
-      finishedOn,
-    });
-    const recordPath = path.join(
-      options.evidenceDir,
-      `${SUCCESS_RECORD_PREFIX}${fileTimestamp(finishedOn)}${SUCCESS_RECORD_EXT}`
-    );
-    await fs.writeFile(recordPath, JSON.stringify(record, null, 2) + '\n');
-    return { ...base, record, recordPath };
-  }
+  try {
+    if (passed) {
+      await fs.mkdir(options.evidenceDir, { recursive: true });
+      const record = buildRecord({
+        subject: {
+          kind: 'local-execution',
+          invocationId: `${options.subjectKind ?? 'test-command'}:${digestCommand(sanitizeCommand(options.command))}`,
+        },
+        resolvedCommand: options.command,
+        outcome: { status: 'passed', exitCode },
+        executionPath: options.executionPath ?? 'passes-gate',
+        startedOn,
+        finishedOn,
+      });
+      const recordPath = path.join(
+        options.evidenceDir,
+        `${SUCCESS_RECORD_PREFIX}${fileTimestamp(finishedOn)}-${randomUUID()}${SUCCESS_RECORD_EXT}`
+      );
+      await fs.writeFile(recordPath, JSON.stringify(record, null, 2) + '\n');
+      return { ...base, record, recordPath };
+    }
 
-  const diagnosticsDir = options.diagnosticsDir ?? path.join(options.evidenceDir, FAILED_DIAGNOSTICS_DIR);
-  await fs.mkdir(diagnosticsDir, { recursive: true });
-  const diagnosticPath = path.join(
-    diagnosticsDir,
-    `${FAILED_DIAGNOSTICS_PREFIX}${fileTimestamp(finishedOn)}${FAILED_DIAGNOSTICS_EXT}`
-  );
-  const diagnostic = [
-    `command: ${sanitizeCommand(options.command)}`,
-    `exitCode: ${exitCode}`,
-    `startedOn: ${startedOn.toISOString()}`,
-    `finishedOn: ${finishedOn.toISOString()}`,
-    '',
-    output,
-  ].join('\n');
-  await fs.writeFile(diagnosticPath, diagnostic);
-  return { ...base, diagnosticPath };
+    const diagnosticsDir = options.diagnosticsDir ?? path.join(options.evidenceDir, FAILED_DIAGNOSTICS_DIR);
+    await fs.mkdir(diagnosticsDir, { recursive: true });
+    const diagnosticPath = path.join(
+      diagnosticsDir,
+      `${FAILED_DIAGNOSTICS_PREFIX}${fileTimestamp(finishedOn)}-${randomUUID()}${FAILED_DIAGNOSTICS_EXT}`
+    );
+    const diagnostic = [
+      `command: ${sanitizeCommand(options.command)}`,
+      `exitCode: ${exitCode}`,
+      `startedOn: ${startedOn.toISOString()}`,
+      `finishedOn: ${finishedOn.toISOString()}`,
+      '',
+      output,
+    ].join('\n');
+    await fs.writeFile(diagnosticPath, diagnostic);
+    return { ...base, diagnosticPath };
+  } catch (error) {
+    if (options.evidenceWritePolicy !== 'best-effort') throw error;
+    return { ...base, writeError: String(error) };
+  }
 }

@@ -12,6 +12,7 @@ import { SecurityGate } from '../../gates/security';
 import { errorMessage } from '../../utils/error';
 import { execFileAsync } from '../../utils/exec';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 import { reportGateDecision, reportGateError } from '../gate-command';
 
 export interface SecurityOptions {
@@ -151,9 +152,14 @@ export async function secretsScan(
     }
 
     if (exitCode === 127) {
-      log(io, chalk.yellow('⏭️  未检测到 gitleaks 二进制，跳过全历史机密扫描'));
-      log(io, chalk.gray('   安装：https://github.com/gitleaks/gitleaks（CI 已接线为真门）'));
-      return { kind: 'skip', reason: 'gitleaks binary not found' };
+      // kind 分界（2026-12-12 评估 §5.6）：安全扫描属于 CI 必需验证——本地缺二进制
+      // 是 no-op skip（退出 0），CI 中扫描没跑成 = 必需验证未完成 → incomplete（退出 2）
+      const ci = isCIEnvironment();
+      log(io, ci
+        ? chalk.red('❌ CI 中未检测到 gitleaks 二进制，必需验证未完成')
+        : chalk.yellow('⏭️  未检测到 gitleaks 二进制，跳过全历史机密扫描'));
+      log(io, chalk.gray('   安装：https://github.com/gitleaks/gitleaks'));
+      return { kind: ci ? 'incomplete' : 'skip', reason: 'gitleaks binary not found' };
     }
     if (exitCode !== 0 && exitCode !== 1) {
       log(io, chalk.red(`❌ gitleaks 执行失败（exit ${exitCode}）`));

@@ -15,6 +15,7 @@ import {
 } from '../../core/command-execution-policy';
 import type { ConstraintContext } from '../../types/constraint';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 
 export interface ReportOptions {
   /** 输出文件路径 */
@@ -187,13 +188,14 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
   }
 
   // read-only 且本 run 有声明命令被策略跳过：返回 skip（退出 0）而非 ok——
-  // 上层不能把「命令未执行」的报告当完整验证结果
+  // 上层不能把「命令未执行」的报告当完整验证结果；CI 中升级为 incomplete
+  // （退出 2，必需验证未完成，见 2026-12-12 评估 §5.6）
   if (options.readOnly) {
     const planSources = new Set(commandPlan.map(p => p.source));
     const policySkipped = skippedResults.filter(r => planSources.has(r.id));
     if (policySkipped.length > 0) {
       return {
-        kind: 'skip',
+        kind: isCIEnvironment() ? 'incomplete' : 'skip',
         reason: `--read-only: ${policySkipped.length} constraints not evaluated (commands not executed)`,
       };
     }

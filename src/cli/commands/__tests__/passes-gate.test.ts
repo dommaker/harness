@@ -54,8 +54,12 @@ describe('passes-gate command', () => {
   /** 当轮 fixture 的 package.json 内容（detectTestCommand 经 readPackageJson 消费） */
   let pkgContent: string;
 
-  beforeEach(() => {
+  // CI 环境隔离：CI 中「未检测到测试命令」升级为 incomplete——
+  // 既有用例断言本地 no-op 语义，须显式清掉 CI 变量
+  const originalCI = process.env.CI;
 
+  beforeEach(() => {
+    delete process.env.CI;
     io = captureIO();
     jest.clearAllMocks();
     pkgContent = JSON.stringify({ scripts: { test: 'jest' } });
@@ -72,13 +76,29 @@ describe('passes-gate command', () => {
     });
   });
 
+  afterAll(() => {
+    if (originalCI === undefined) delete process.env.CI;
+    else process.env.CI = originalCI;
+  });
+
   describe('runPassesGate', () => {
     it('应该跳过无测试命令的情况', async () => {
       // 任何项目标记都不在场（package.json / pyproject.toml / pytest.ini / go.mod）
       mockExistsSync.mockReturnValue(false);
 
-      await runPassesGate({}, io);
+      const result = await runPassesGate({}, io);
       expect(io.outText()).toContain('未检测到测试命令');
+      expect(result.kind).toBe('skip');
+    });
+
+    it('CI 中无测试命令：kind=incomplete（必需验证未完成，bin 退出 2；§5.6）', async () => {
+      process.env.CI = 'true';
+      mockExistsSync.mockReturnValue(false);
+
+      const result = await runPassesGate({}, io);
+      expect(io.outText()).toContain('必需验证未完成');
+      expect(result.kind).toBe('incomplete');
+      expect(result.kind === 'incomplete' && result.reason).toContain('未检测到测试命令');
     });
 
     it('应该通过测试门控', async () => {

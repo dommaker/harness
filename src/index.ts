@@ -149,12 +149,12 @@ export type {
 // ========================================
 // 约束检查引擎（便捷 API；options 统一签名，ADR-0003）
 // ========================================
+export { checkConstraint } from './core/constraints/checker';
 export {
-  checkConstraint,
   checkConstraints,
   collectConstraints,
-} from './core/constraints/checker';
-export type { CheckConstraintsOptions } from './core/constraints/checker';
+} from './core/constraints/quick';
+export type { CheckConstraintsOptions } from './core/constraints/quick';
 
 // ========================================
 // 统一事实层（ADR-0044：一个 ProjectHarness Module、两个窄执行入口）

@@ -11,6 +11,7 @@ import { readCoverageSummaryPct } from '../../gates/coverage';
 import { PassesGate, detectTestCommand } from '../../core/validators/passes-gate';
 import type { PassesGateConfig } from '../../types/passes-gate';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 import { parseNumericFlagOrReport } from '../../utils/numeric-flag';
 
 export interface PassesGateOptions {
@@ -40,9 +41,16 @@ export async function runPassesGate(
   }
 
   if (!testCommand) {
-    log(io, chalk.yellow('⚠️  未检测到测试命令，跳过测试门控'));
+    log(io, isCIEnvironment()
+      ? chalk.red('❌ CI 中未检测到测试命令，必需验证未完成')
+      : chalk.yellow('⚠️  未检测到测试命令，跳过测试门控'));
     log(io, chalk.gray('提示: 使用 --test-command 指定测试命令'));
-    return { kind: 'skip', reason: '未检测到测试命令' };
+    // kind 分界（2026-12-12 评估 §5.6）：本地 no-op 保持 skip（退出 0）；
+    // CI 中测试门控是必需验证，没查成 → incomplete（退出 2）
+    return {
+      kind: isCIEnvironment() ? 'incomplete' : 'skip',
+      reason: '未检测到测试命令',
+    };
   }
 
   log(io, chalk.gray(`测试命令: ${testCommand}`));

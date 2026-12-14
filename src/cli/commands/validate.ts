@@ -16,6 +16,7 @@ import {
 } from '../../core/command-execution-policy';
 import type { Checkpoint, CheckpointContext } from '../../types/checkpoint';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 import { DEFAULT_CHECKPOINT_FILE } from './scaffold-templates';
 
 export interface ValidateOptions {
@@ -136,9 +137,10 @@ export async function validate(
     return { kind: 'fail', reason: `${failed} 个检查点未通过: ${failedIds.join(', ')}` };
   }
   if (skippedCount > 0) {
-    // read-only 无实际失败但有未评估：返回 skip（退出 0）而非 ok——不把「未完整验证」当验证通过
+    // read-only 无实际失败但有未评估：返回 skip（退出 0）而非 ok——不把「未完整验证」当验证通过；
+    // CI 中升级为 incomplete（退出 2，必需验证未完成，见 2026-12-12 评估 §5.6）
     return {
-      kind: 'skip',
+      kind: isCIEnvironment() ? 'incomplete' : 'skip',
       reason: `--read-only: ${skippedCount} 个检查点未完整验证（命令未执行）`,
     };
   }

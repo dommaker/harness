@@ -13,9 +13,10 @@ export {
 export {
   ConstraintChecker,
   checkConstraint,
-  checkConstraints,
 } from './checker';
-export type { CheckConstraintsOptions, TraceRecorder } from './checker';
+export { checkConstraints } from './quick';
+export type { CheckConstraintsOptions } from './quick';
+export type { TraceRecorder } from './checker';
 
 // 检查器原语 SDK（harness#181，ADR-0035 决策 3 第二半：只导出存量——现有 checker 真实在用的件）
 export {

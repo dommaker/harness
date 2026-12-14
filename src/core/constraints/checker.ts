@@ -23,7 +23,6 @@ import type { RunFactReport } from '../../types/run-facts';
 import { FAILURE_REASON_CODES, NOT_RUN_REASON_CODES } from '../../types/run-facts';
 import { CONSTRAINTS, isGateConstraint } from './definitions';
 import type { MergedConstraintsConfig } from '../../types/project-config';
-import { getMergedConstraintsConfig } from '../effective-constraints';
 import { matchesTrigger } from './triggers';
 import { getConstraintCheck, buildCheckEnv, normalizeCheckOutcome, degradeForMissingInputs, type CheckOutcome } from './checkers';
 import { createGitEvidence, type GitEvidence } from './git-evidence';
@@ -487,7 +486,11 @@ export class ConstraintChecker {
 // ========================================
 
 /**
- * 快捷函数：检查约束
+ * 快捷函数：检查单个约束
+ *
+ * 注：checkConstraints / collectConstraints 批量快捷函数已搬入 ./quick
+ * （Phase 2 兼容 Adapter：经 RunFactory 装配收口，断 checker↔run-facts 模块环），
+ * 包根导出不变。
  *
  * @param customConfig 可选，per-request 自定义配置；不传则返回内置约束集
  */
@@ -511,68 +514,3 @@ export async function checkConstraint(
   return checker.check(constraint, context);
 }
 
-/**
- * checkConstraints 选项（ADR-0003：包根/子路径统一 options 对象签名）
- */
-export interface CheckConstraintsOptions {
-  /**
-   * 每条约束完成后的执行中回调（ADR-0044：trace 双轨收口）
-   *
-   * 经构造注入挂在 per-check 循环内——block 模式抛 ConstraintViolationError
-   * 时，已完成的检查回调已全部发出（旧实现为整体返回后事后遍历，异常路径
-   * 整批丢失）。
-   */
-  onTrace?: (result: ConstraintResult) => void;
-  /**
-   * 可选，per-request 自定义约束配置；不传 = 加载项目 merged config（ADR-0044
-   * 假绿修复：包根缺省不再退化为裸内置 CONSTRAINTS——preset/config.yml 禁用项与
-   * 应用层约束自此在库入口缺省生效，与 CLI 同一生效集）
-   */
-  customConfig?: MergedConstraintsConfig | null;
-}
-
-/**
- * 包根快捷函数的生效集缺省（ADR-0044）
- *
- * 未显式传 customConfig = 走 getMergedConstraintsConfig 同一链路（内置 → preset
- * 裁剪 → config.yml 禁用 + 应用层约束），与 CLI check 同一执法集；显式传
- * customConfig（含 null 旧语义）尊重调用方覆盖。
- */
-function resolveQuickConfig(context: ConstraintContext, customConfig?: MergedConstraintsConfig | null) {
-  if (customConfig !== undefined && customConfig !== null) return customConfig;
-  return getMergedConstraintsConfig(context.projectPath || process.cwd());
-}
-
-/**
- * 快捷函数：执行约束检查
- *
- * @param context 约束上下文
- * @param options.onTrace 每条约束完成后的执行中回调（block 抛错时已完成的回调不丢失）
- * @param options.customConfig 可选，per-request 自定义约束配置；不传 = 项目 merged config
- */
-export async function checkConstraints(
-  context: ConstraintContext,
-  options?: CheckConstraintsOptions
-): Promise<ConstraintCheckResult> {
-  const checker = options?.onTrace
-    ? new ConstraintChecker(NOOP_TRACE_RECORDER, undefined, options.onTrace)
-    : ConstraintChecker.getInstance();
-  return checker.checkConstraints(context, resolveQuickConfig(context, options?.customConfig));
-}
-
-/**
- * 快捷函数：收集模式执行约束检查（不抛出口，harness#194）
- *
- * 与 checkConstraints 共享同一检查体、同一 options 签名，唯一差别是不 throw：
- * error 级违规照进 result.errors、passed=false，后续 error 与 warning 级照常执行。
- * 报告类 / HTTP 端点类消费方拿全量视图；阻断语义只属于 checkConstraints。
- */
-export async function collectConstraints(
-  context: ConstraintContext,
-  options?: CheckConstraintsOptions
-): Promise<ConstraintCheckResult> {
-  const checker = options?.onTrace
-    ? new ConstraintChecker(NOOP_TRACE_RECORDER, undefined, options.onTrace)
-    : ConstraintChecker.getInstance();
-  return checker.collectConstraints(context, resolveQuickConfig(context, options?.customConfig));
-}

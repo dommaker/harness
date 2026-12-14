@@ -26,6 +26,7 @@ import { DEFAULT_TRACE_FILE, type ExecutionTrace } from '../../types/trace';
 import { FAILURE_REASON_CODES } from '../../types/run-facts';
 import { ConstraintViolationError, type ConstraintResult, type ConstraintTrigger } from '../../types/constraint';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 import { fileStateIO, type StateIO } from '../state-io';
 
 /** 证据行着色（与调用处所属结论块一致） */
@@ -247,14 +248,20 @@ export async function check(
 
     // read-only 且本 run 有声明命令被策略跳过：不产出「已检查」结论（假绿防线）。
     // 只认策略跳过（清单来源 ∩ 跳过结果）——其他原因（证据未接线等）的跳过维持原 ok 语义。
+    // kind 分界（2026-12-12 评估 §5.6）：本地 no-op 保持 skip（退出 0，用户自己选了
+    // --read-only）；CI 中是「必需验证未完成」→ incomplete（退出 2），不能把
+    // 「命令未执行」的绿混进 CI 结果
     if (options.readOnly) {
       const planSources = new Set(commandPlan.map(p => p.source));
       const policySkipped = skippedResults.filter(r => planSources.has(r.id));
       if (policySkipped.length > 0) {
+        const ci = isCIEnvironment();
         log(io);
-        log(io, chalk.gray(`⏭️ read-only：${policySkipped.length} 条约束未评估（命令未执行），不产出「已检查」结论`));
+        log(io, ci
+          ? chalk.red(`❌ CI 中 read-only：${policySkipped.length} 条约束未评估（命令未执行），必需验证未完成`)
+          : chalk.gray(`⏭️ read-only：${policySkipped.length} 条约束未评估（命令未执行），不产出「已检查」结论`));
         return {
-          kind: 'skip',
+          kind: ci ? 'incomplete' : 'skip',
           reason: `--read-only: ${policySkipped.length} constraints not evaluated (commands not executed)`,
         };
       }

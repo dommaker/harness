@@ -41,8 +41,10 @@ function isText(buf: Buffer): boolean {
 
 describe.each(WORDS)('no %s references', word => {
   // 只用前边界：目标词可能是更长工具名的前缀（如 mcp__xxx__ingest_file），
-  // 后边界会让这类命中漏网
-  const TARGET = new RegExp(`\\b${word}`, 'i');
+  // 后边界会让这类命中漏网。
+  // 豁免：VerificationExecutionPath 契约标识符（'studio-verify' / 'studio-wu'）是
+  // spec §5.3 明确要求的跨仓执行路径名，属通用契约词汇，不是对下游仓实现的依赖。
+  const TARGET = new RegExp(`\\b${word}(?!-(?:verify|wu)\\b)`, 'i');
   it('src/ 与 bin/ 全部文本文件零命中', () => {
     const hits: string[] = [];
     for (const dir of SCAN_DIRS) {

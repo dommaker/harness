@@ -9,7 +9,14 @@
 
 import type { ConstraintResult } from '../../types/constraint';
 import type { Checkpoint, CheckpointResult } from '../../types/checkpoint';
-import type { CheckFact, ReasonCode, RunFactReport } from '../../types/run-facts';
+import type {
+  CheckFact,
+  FailureReasonCode,
+  NotRunReasonCode,
+  ReasonCode,
+  RunFactReport,
+  UnknownReasonCode,
+} from '../../types/run-facts';
 import { summarizeRunFacts } from '../../types/run-facts';
 import { FAILURE_REASON_CODES, NOT_RUN_REASON_CODES } from '../../types/run-facts';
 
@@ -28,10 +35,11 @@ export function constraintResultToFact(result: ConstraintResult): CheckFact {
   const base = { ruleId: result.id, required: result.severity === 'error', evidence: [] as string[] };
 
   if (result.reasonCode && FAILURE_REASON_CODES.includes(result.reasonCode)) {
+    // 组常量按宽类型（readonly ReasonCode[]）声明保持公共面不变，命中后窄化到故障组
     return {
       ...base,
       execution: 'failed',
-      reasonCode: result.reasonCode,
+      reasonCode: result.reasonCode as FailureReasonCode,
       evidence: result.error ? [result.error] : [],
     };
   }
@@ -39,13 +47,18 @@ export function constraintResultToFact(result: ConstraintResult): CheckFact {
   if (result.skipped) {
     const reasonCode: ReasonCode = result.reasonCode ?? 'ConventionAbsent';
     if (NOT_RUN_REASON_CODES.includes(reasonCode)) {
-      return { ...base, execution: 'not_run', reasonCode };
+      return { ...base, execution: 'not_run', reasonCode: reasonCode as NotRunReasonCode };
     }
     if (reasonCode === 'ConventionAbsent') {
       return { ...base, execution: 'completed', finding: 'not_applicable', reasonCode };
     }
     // unknown 组：评估动作完成但无法判定（证据缺失/变更清单未接线/同刻）
-    return { ...base, execution: 'completed', finding: 'unknown', reasonCode };
+    return {
+      ...base,
+      execution: 'completed',
+      finding: 'unknown',
+      reasonCode: reasonCode as UnknownReasonCode,
+    };
   }
 
   if (result.satisfied) {

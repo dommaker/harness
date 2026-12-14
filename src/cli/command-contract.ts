@@ -22,18 +22,24 @@ export type { CommandIO } from '../types/command-io';
 
 /**
  * 命令判定类别。
- * 对外退出码只有 0/1（历史面），语义放进 kind，码值映射收敛在 bin。
+ * 对外退出码历史面为 0/1，`incomplete` 新增专用码 2，语义放进 kind，码值映射收敛在 bin。
+ *
+ * `skip` 与 `incomplete` 的分界（2026-12-12 重写评估 §5.6）：skip 同时承载
+ * 无 Spec / 已退役 / 用户取消 / 只读未执行等语义，其中只有「CI 中必需验证未完成」
+ * 收紧为 incomplete（非零）——CI 需要把「没查成」与「查实违规」分开路由；
+ * 其余 no-op skip 一律保持退出 0，不全局收紧。
  */
-export type CommandKind = 'ok' | 'skip' | 'fail' | 'usage-error';
+export type CommandKind = 'ok' | 'skip' | 'incomplete' | 'fail' | 'usage-error';
 
 /**
  * 命令实现返回值（判别联合）。
- * `fail` / `usage-error` 必附 `reason`，且 reason 要能唯一定位失败点
- * （多闸门命令须含闸门标识）；`skip` 可选附原因。
+ * `fail` / `usage-error` / `incomplete` 必附 `reason`，且 reason 要能唯一定位
+ * 失败点（多闸门命令须含闸门标识）；`skip` 可选附原因。
  */
 export type CommandResult =
   | { kind: Extract<CommandKind, 'ok'> }
   | { kind: Extract<CommandKind, 'skip'>; reason?: string }
+  | { kind: Extract<CommandKind, 'incomplete'>; reason: string }
   | { kind: Extract<CommandKind, 'fail'>; reason: string }
   | { kind: Extract<CommandKind, 'usage-error'>; reason: string };
 

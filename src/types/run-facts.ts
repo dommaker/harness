@@ -1,5 +1,5 @@
 /**
- * 五轴检查事实类型（ADR-0044）
+ * 五轴检查事实类型（ADR-0044；Phase 2 起 CheckFact 为判别联合，合法组合编译期保证）
  *
  * 跨领域一手规范核验（SARIF 2.1.0 result.kind/level、GitHub Checks status/conclusion、
  * Kubernetes Condition status/reason、XACML 决策代数）后的最小采用集：核心只产出
@@ -8,6 +8,20 @@
  *
  * 政策决定（allow/warn/review/deny）由消费方 Adapter 按事实与 required 计算，
  * 业务放行（canProceed）仅下游业务编排方——harness 核心不返回 allowed/canProceed。
+ *
+ * CheckFact 是 discriminated union（2026-12-12 rewrite §5.2 Phase 2 收紧）：旧可选字段
+ * 接口把合法组合约定留在注释里，非法组合（failed 带 finding、pass 带 severity、
+ * reasonCode 与 execution/finding 错配）编译期不可表达：
+ * - ToolFailureFact：execution='failed'（工具/配置故障）——无 finding/severity 轴，
+ *   reasonCode 必填且限故障组；
+ * - NotRunFact：execution='not_run'（fail-fast 中断/策略拒绝执行）——无 finding/severity
+ *   轴，reasonCode 必填且限 not_run 组；
+ * - PassFact：completed + pass——无 severity/reasonCode；
+ * - ViolationFact：completed + fail——severity 必填（SARIF §3.27.10 对齐），无 reasonCode；
+ * - UnknownFact：completed + unknown（证据不足，「没查成」≠「查了合规」）——reasonCode
+ *   必填且限 unknown 组；
+ * - NotApplicableFact：completed + not_applicable（约定未采用）——reasonCode 必填
+ *   （ConventionAbsent）。
  *
  * 不变量（合法组合，ADR-0044）：
  * - execution !== 'completed' 时 finding 必须缺省；
@@ -32,33 +46,42 @@ export type ExecutionState = 'not_run' | 'completed' | 'failed';
 export type FindingKind = 'pass' | 'fail' | 'not_applicable' | 'unknown';
 
 /**
- * 机器可读原因码（对齐 K8s Condition.reason 的 CamelCase 惯例）
- *
- * 词表按执行状态分组（ADR-0044）：
- * - not_run：FailFastStopped（fail-fast 中断未轮到）/ ReadOnlyPolicy（策略拒绝执行）
- * - unknown：EvidenceMissing（证据不可得）/ ChangedFilesNotWired（变更清单未接线）/
- *   MtimeTie（证据与变更同刻，不可判定）
- * - not_applicable：ConventionAbsent（约定未采用/无目标）
- * - failed：CheckerException（checker 执行抛错）/ ConfigInvalid（配置/注册表故障）/
- *   CheckerUnregistered（gate 通道未注册 checker）/ CommandSpawnFailed（命令启动失败）/
- *   CommandTimedOut（命令超时被杀）
- *
- * （ADR-0045：CommandSpawnFailed / CommandTimedOut 为 Phase 3 新增——检查点命令族
- * 经 CommandExecutionPolicy 执行后，spawn/timeout 等执行通道故障与对象检查 fail
- * 分开上报，二者归 failed 组；命令非零退出仍算对象 fail，不算工具故障。）
+ * not_run 原因码组（fail-fast 中断未轮到 / 策略拒绝执行）
  */
-export type ReasonCode =
-  | 'FailFastStopped'
-  | 'ReadOnlyPolicy'
-  | 'EvidenceMissing'
-  | 'ChangedFilesNotWired'
-  | 'MtimeTie'
-  | 'ConventionAbsent'
+export type NotRunReasonCode = 'FailFastStopped' | 'ReadOnlyPolicy';
+
+/**
+ * unknown（无法判定）原因码组——「没查成」≠「查了合规」
+ */
+export type UnknownReasonCode = 'EvidenceMissing' | 'ChangedFilesNotWired' | 'MtimeTie';
+
+/**
+ * not_applicable（约定未采用/无目标）原因码组
+ */
+export type NotApplicableReasonCode = 'ConventionAbsent';
+
+/**
+ * 工具/配置故障原因码组——execution='failed'，与对象违规分开
+ * （ADR-0045：CommandSpawnFailed / CommandTimedOut 为检查点命令族执行通道故障，
+ * 命令非零退出仍算对象 fail，不算工具故障）
+ */
+export type FailureReasonCode =
   | 'CheckerException'
   | 'ConfigInvalid'
   | 'CheckerUnregistered'
   | 'CommandSpawnFailed'
   | 'CommandTimedOut';
+
+/**
+ * 机器可读原因码（对齐 K8s Condition.reason 的 CamelCase 惯例）
+ *
+ * 词表按执行状态分组（ADR-0044），分组类型见上；组常量见下。
+ */
+export type ReasonCode =
+  | NotRunReasonCode
+  | UnknownReasonCode
+  | NotApplicableReasonCode
+  | FailureReasonCode;
 
 /** not_run 原因码组 */
 export const NOT_RUN_REASON_CODES: readonly ReasonCode[] = ['FailFastStopped', 'ReadOnlyPolicy'];
@@ -83,24 +106,88 @@ export const FAILURE_REASON_CODES: readonly ReasonCode[] = [
 ];
 
 /**
- * 单条检查事实（前三轴 + 原因码 + 证据）
+ * CheckFact 公共字段（判别联合各成员共享）
  */
-export interface CheckFact {
+interface CheckFactBase {
   /** 规则 ID（约束 id 或 `<checkpointId>/<checkId>`） */
   ruleId: string;
   /** 是否必需项（约束 severity='error' / checkpoint check.required 缺省 true） */
   required: boolean;
-  /** 执行状态轴 */
-  execution: ExecutionState;
-  /** 检查结果轴：execution='completed' 时必填，其余执行状态必须缺省 */
-  finding?: FindingKind;
-  /** 严重级别轴：仅 finding='fail' 时必填（SARIF §3.27.10 对齐） */
-  severity?: 'error' | 'warning' | 'info';
-  /** 机器可读原因码：execution !== 'completed' 或 finding='unknown'/'not_applicable' 时必填 */
-  reasonCode?: ReasonCode;
   /** 证据行（自描述；未评估与 not_applicable 恒为空） */
   evidence: string[];
 }
+
+/**
+ * 工具/配置故障事实：execution='failed'
+ *
+ * checker 执行抛错 / 配置或注册表故障 / 命令 spawn、超时等执行通道故障——
+ * 只表达「工具没查成」，不表达对象违规，也不表达证据不足。
+ * finding/severity 轴不存在（never：消费方旧代码读这两个键仍编译通过，恒 undefined）。
+ */
+export interface ToolFailureFact extends CheckFactBase {
+  execution: 'failed';
+  finding?: never;
+  severity?: never;
+  reasonCode: FailureReasonCode;
+}
+
+/**
+ * 未执行事实：execution='not_run'（fail-fast 中断未轮到 / read-only 策略拒绝执行）
+ *
+ * 没执行就没有判定轴——不是 completed+unknown。
+ */
+export interface NotRunFact extends CheckFactBase {
+  execution: 'not_run';
+  finding?: never;
+  severity?: never;
+  reasonCode: NotRunReasonCode;
+}
+
+/** 通过事实：completed + pass，无 severity（SARIF §3.27.10 对齐） */
+export interface PassFact extends CheckFactBase {
+  execution: 'completed';
+  finding: 'pass';
+  severity?: never;
+  reasonCode?: never;
+}
+
+/** 查实违规事实：completed + fail，severity 必填（error/warning/info） */
+export interface ViolationFact extends CheckFactBase {
+  execution: 'completed';
+  finding: 'fail';
+  severity: 'error' | 'warning' | 'info';
+  reasonCode?: never;
+}
+
+/**
+ * 无法判定事实：completed + unknown——评估动作完成但证据不足
+ * （证据缺失 / 变更清单未接线 / 证据与变更同刻），「没查成」≠「查了合规」
+ */
+export interface UnknownFact extends CheckFactBase {
+  execution: 'completed';
+  finding: 'unknown';
+  severity?: never;
+  reasonCode: UnknownReasonCode;
+}
+
+/** 约定未采用事实：completed + not_applicable（唯一不阻断且不计未评估的 skip） */
+export interface NotApplicableFact extends CheckFactBase {
+  execution: 'completed';
+  finding: 'not_applicable';
+  severity?: never;
+  reasonCode: NotApplicableReasonCode;
+}
+
+/**
+ * 单条检查事实（前三轴 + 原因码 + 证据；判别联合，合法组合编译期不可违反）
+ */
+export type CheckFact =
+  | ToolFailureFact
+  | NotRunFact
+  | PassFact
+  | ViolationFact
+  | UnknownFact
+  | NotApplicableFact;
 
 /**
  * 一次 run 的事实报告（schemaVersion 2；与旧 trace 的 skip/satisfied 语义并存期按版本区分）

@@ -172,17 +172,18 @@ describe('CommandIO 正本归属（Phase 4 倒挂修正）', () => {
 });
 
 describe('CommandResult 判别联合', () => {
-  it('四种 kind 均可构造，fail/usage-error 必带 reason（类型层护栏）', () => {
+  it('五种 kind 均可构造，fail/usage-error/incomplete 必带 reason（类型层护栏）', () => {
     const results: CommandResult[] = [
       { kind: 'ok' },
       { kind: 'skip', reason: '约定未采纳' },
       { kind: 'skip' },
+      { kind: 'incomplete', reason: '--read-only: 1 constraints not evaluated' },
       { kind: 'fail', reason: 'gate:branch 非 master' },
       { kind: 'usage-error', reason: '缺少 planPath' },
     ];
     const kinds = results.map(r => r.kind);
-    expect(kinds).toEqual(['ok', 'skip', 'skip', 'fail', 'usage-error']);
+    expect(kinds).toEqual(['ok', 'skip', 'skip', 'incomplete', 'fail', 'usage-error']);
     expect(results.filter(r => r.kind !== 'ok').map(r => ('reason' in r ? r.reason : undefined)))
-      .toEqual(['约定未采纳', undefined, 'gate:branch 非 master', '缺少 planPath']);
+      .toEqual(['约定未采纳', undefined, '--read-only: 1 constraints not evaluated', 'gate:branch 非 master', '缺少 planPath']);
   });
 });

@@ -13,8 +13,8 @@
  * 新增命令 = 命令文件 + 定义表一条 + 测试，不再改本文件。
  *
  * 架构评审候选7：本文件是**全仓唯一的退出码出口**。命令实现返回 CommandResult
- * （{ kind, reason? }），此处按 kind 做唯一映射（ok/skip → 0，fail/usage-error → 1）；
- * 命令实现与定义表内不得出现 process.exit / process.exitCode。
+ * （{ kind, reason? }），此处按 kind 做唯一映射（ok/skip → 0，fail/usage-error → 1，
+ * incomplete → 2）；命令实现与定义表内不得出现 process.exit / process.exitCode。
  */
 
 // V8 编译缓存（Node >=22.1 提供 module.enableCompileCache；engines 声明 >=18，typeof 探测兜底）
@@ -27,7 +27,9 @@ const { Command } = require('commander');
 const { version } = require('../package.json');
 
 /**
- * kind → 对外退出码（历史面只有 0/1；语义进类型，码值映射只在这一处）。
+ * kind → 对外退出码（历史面 0/1；incomplete 新增专用码 2，与 fail 区分：
+ * 1 = 查实违规/用法错误，2 = CI 中必需验证未完成（没查成，非违规）——
+ * CI 可据此把「修环境/重跑」与「修代码」分开路由。码值映射只在这一处）。
  * 未知/缺失 kind = 命令契约违规 → fail-closed。
  */
 function exitCodeFor(result) {
@@ -38,8 +40,10 @@ function exitCodeFor(result) {
     case 'fail':
     case 'usage-error':
       return 1;
+    case 'incomplete':
+      return 2;
     default:
-      console.error(`[harness] 命令返回了未知判定结果（期望 kind ok/skip/fail/usage-error）: ${JSON.stringify(result)}`);
+      console.error(`[harness] 命令返回了未知判定结果（期望 kind ok/skip/incomplete/fail/usage-error）: ${JSON.stringify(result)}`);
       return 1;
   }
 }

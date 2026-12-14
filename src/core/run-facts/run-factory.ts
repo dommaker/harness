@@ -19,6 +19,7 @@ import { getMergedConstraintsConfig } from '../effective-constraints';
 import { hashConfigContent } from '../config-fingerprint';
 import { createCommandExecutionPolicy } from '../command-execution-policy';
 import type { CommandExecutionPolicy, CommandExecutor } from '../../types/command-execution-policy';
+import type { ConstraintResult } from '../../types/constraint';
 import type { MergedConstraintsConfig } from '../../types/project-config';
 import type { RunFactReport } from '../../types/run-facts';
 
@@ -40,6 +41,21 @@ export interface RunFactoryOptions {
    * core 不上行依赖 monitoring：真实 TraceCollector 由 CLI 组合根经本参数注入。
    */
   traceRecorder?: TraceRecorder;
+  /**
+   * per-request 自定义约束配置（缺省/null = 走生效集链路，与 CLI 同一生效集）
+   *
+   * Phase 2 兼容 Adapter 入口：包根快捷函数的 customConfig 选项经本参数进装配，
+   * 不再由调用方自行 new ConstraintChecker 绕开 RunFactory。
+   */
+  customConfig?: MergedConstraintsConfig | null;
+  /**
+   * 每条约束完成后的执行中回调（ADR-0044：trace 双轨收口；缺省 = 无回调）
+   *
+   * Phase 2 兼容 Adapter 入口：包根快捷函数的 onTrace 选项经本参数接线进
+   * per-check 循环——block 模式抛 ConstraintViolationError 时已完成的回调
+   * 已全部发出。
+   */
+  onCheckResult?: (result: ConstraintResult) => void;
   /** 调用来源（报告基线分源统计；缺省 'library'） */
   source?: RunFactReport['source'];
 }
@@ -113,8 +129,12 @@ export function createRunFactory(options: RunFactoryOptions = {}): {
       const projectPath = overrides?.projectPath ?? baseProjectPath;
       const runEnv = createRunEnv(projectPath);
       // 生效集链路唯一入口（#87/ADR-0023 决策 2：经 RunEnv 取 = 与本 run 其余
-      // 消费方共用同一份 config.yml 读取；preset 优先级规则与 CLI check 同口径）
-      const merged = getMergedConstraintsConfig(runEnv, { preset: overrides?.preset ?? options.preset });
+      // 消费方共用同一份 config.yml 读取；preset 优先级规则与 CLI check 同口径）。
+      // 显式 customConfig（Phase 2 兼容 Adapter）覆盖生效集——包根快捷函数旧
+      // 语义：传了就用调用方的，不传/null 才加载项目 merged config
+      const merged = options.customConfig != null
+        ? options.customConfig
+        : getMergedConstraintsConfig(runEnv, { preset: overrides?.preset ?? options.preset });
       const readOnly = options.readOnly ?? false;
       const traceRecorder = options.traceRecorder ?? NOOP_RECORDER;
       // 一枚 run 唯一一份命令策略（ADR-0045 Phase 3）：约束 exec 模板与检查点
@@ -144,7 +164,7 @@ export function createRunFactory(options: RunFactoryOptions = {}): {
           executeInjected: Boolean(options.execute),
         }),
         source,
-        makeChecker: () => new ConstraintChecker(traceRecorder, commandPolicy, undefined, {
+        makeChecker: () => new ConstraintChecker(traceRecorder, commandPolicy, options.onCheckResult, {
           runId,
           source,
         }),

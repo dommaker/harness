@@ -34,6 +34,41 @@ export interface ConsumptionEvent {
   success?: boolean;
 }
 
+function referenceUpdate(
+  entry: KnowledgeEntry,
+  contributor: string | undefined,
+  success: boolean | undefined,
+  source: 'human' | 'auto' | undefined,
+  now: string,
+): { duplicate: boolean; partial: Partial<KnowledgeEntry>; event: ConsumptionEvent } {
+  const actor = contributor || 'unknown';
+  const duplicate = entry.referencedBy.includes(`${actor}:${now.slice(0, 10)}`);
+  const executionResults = success === undefined
+    ? entry.executionResults
+    : [...entry.executionResults, {
+        contributor: actor,
+        success,
+        timestamp: now,
+        source: source || (contributor?.startsWith('auto-') ? 'auto' : undefined),
+      }].slice(-MAX_REFERENCED_BY);
+  const event = { entryId: entry.id, contributor: actor, timestamp: now, success };
+
+  if (duplicate) return { duplicate, partial: { executionResults }, event };
+
+  return {
+    duplicate,
+    event,
+    partial: {
+      lastReferenced: now,
+      contributors: contributor && !entry.contributors.includes(contributor)
+        ? [...entry.contributors, contributor]
+        : entry.contributors,
+      referencedBy: [...entry.referencedBy, `${actor}:${now.slice(0, 10)}`].slice(-MAX_REFERENCED_BY),
+      executionResults,
+    },
+  };
+}
+
 export class KnowledgeLifecycle {
   private store: KnowledgeStore;
   private config: DecayConfig;
@@ -44,76 +79,31 @@ export class KnowledgeLifecycle {
     this.config = { ...DEFAULT_DECAY_CONFIG, ...config };
   }
 
-  /** Register a callback fired on every recordReference() call */
   onReference(callback: (event: ConsumptionEvent) => void): void {
     this.onReferenceCallbacks.push(callback);
   }
 
-  /**
-   * Record that an entry was referenced.
-   * Updates lastReferenced timestamp, contributors, and referencedBy.
-   * Optionally records execution success/failure.
-   */
+  private emitReference(event: ConsumptionEvent): void {
+    for (const callback of this.onReferenceCallbacks) {
+      attempt(() => callback(event), () => undefined);
+    }
+  }
+
   recordReference(entryId: string, contributor?: string, success?: boolean, source?: 'human' | 'auto'): KnowledgeEntry | undefined {
     const entry = this.store.get(entryId);
     if (!entry) return undefined;
 
-    const now = new Date().toISOString();
-    const contributors = contributor && !entry.contributors.includes(contributor)
-      ? [...entry.contributors, contributor]
-      : entry.contributors;
-
-    const refKey = `${contributor || 'unknown'}:${now.slice(0, 10)}`;
-    const execSource = source || (contributor?.startsWith('auto-') ? 'auto' : undefined);
-
-    // B4: Skip file write if this refKey already exists (same-day, same contributor)
-    if (entry.referencedBy.includes(refKey)) {
-      // But still record execution result if provided
-      if (success !== undefined) {
-        const executionResults = [
-          ...(entry.executionResults),
-          { contributor: contributor || 'unknown', success, timestamp: now, source: execSource },
-        ].slice(-MAX_REFERENCED_BY);
-        this.store.update(entryId, { executionResults });
-      }
+    const update = referenceUpdate(entry, contributor, success, source, new Date().toISOString());
+    if (update.duplicate) {
+      if (success !== undefined) this.store.update(entryId, update.partial);
       return entry;
     }
 
-    const referencedBy = [...entry.referencedBy, refKey].slice(-MAX_REFERENCED_BY);
-    const executionResults = success !== undefined
-      ? [...(entry.executionResults), { contributor: contributor || 'unknown', success, timestamp: now, source: execSource }].slice(-MAX_REFERENCED_BY)
-      : entry.executionResults;
-
-    const updated = this.store.update(entryId, {
-      lastReferenced: now,
-      contributors,
-      referencedBy,
-      executionResults,
-    });
-
-    // Fire consumption event callbacks
-    for (const cb of this.onReferenceCallbacks) {
-      // 显式 fail-open（attempt）：消费回调是外挂监听，崩了不拖死引用记账主流程
-      attempt(() => cb({ entryId, contributor: contributor || 'unknown', timestamp: now, success }), () => undefined);
-    }
-
+    const updated = this.store.update(entryId, update.partial);
+    this.emitReference(update.event);
     return updated;
   }
 
-  /**
-   * 批量形 recordReference（P1.3）：一次 query 的 N 条引用收集进一次 applyAll 落盘，
-   * 消除 N 次「全量重写 index.json」。逐项语义与逐条 recordReference 一致：
-   * same-day refKey 去重（去重时 success 给定额补记 executionResults）、
-   * referencedBy 20 条上限、contributors 去重、未知 id 跳过；
-   * 回调保持「不早于持久化成功」语义——批量落盘成功后逐条触发，去重/未知 id 不触发
-   * （批量本就改变了落盘粒度，不声称逐条版的部分失败时序原样保留）。
-   * 单事件调用方仍用 recordReference()（其「返回更新后条目 + 触发回调」契约不变）。
-   *
-   * D7 引用复用：可选 `preloaded` 传 query 本次已物化的条目（id → 完整条目）——
-   * 条目查线不再 store.get，applyAll 以预载为合并基线（层间零重复读取）；
-   * 缺省走原取盘路径，原四参公共调用兼容。preloaded 缺项的 id 回退 store.get 取盘，
-   * 取不到才按未知 id 跳过。
-   */
   recordReferences(
     entryIds: string[],
     contributor?: string,
@@ -132,47 +122,17 @@ export class KnowledgeLifecycle {
       const entry = preloaded?.get(entryId) ?? this.store.get(entryId);
       if (!entry) continue;
 
-      const contributors = contributor && !entry.contributors.includes(contributor)
-        ? [...entry.contributors, contributor]
-        : entry.contributors;
-
-      const refKey = `${contributor || 'unknown'}:${now.slice(0, 10)}`;
-      const execSource = source || (contributor?.startsWith('auto-') ? 'auto' : undefined);
-
-      // B4: same-day, same-contributor 去重（与逐条版同口径）
-      if (entry.referencedBy.includes(refKey)) {
-        // 去重仍补记执行结果（若给了 success），但不触发回调
-        if (success !== undefined) {
-          const executionResults = [
-            ...(entry.executionResults),
-            { contributor: contributor || 'unknown', success, timestamp: now, source: execSource },
-          ].slice(-MAX_REFERENCED_BY);
-          updates.push({ id: entryId, partial: { executionResults } });
-        }
+      const update = referenceUpdate(entry, contributor, success, source, now);
+      if (update.duplicate) {
+        if (success !== undefined) updates.push({ id: entryId, partial: update.partial });
         continue;
       }
-
-      const referencedBy = [...entry.referencedBy, refKey].slice(-MAX_REFERENCED_BY);
-      const executionResults = success !== undefined
-        ? [...(entry.executionResults), { contributor: contributor || 'unknown', success, timestamp: now, source: execSource }].slice(-MAX_REFERENCED_BY)
-        : entry.executionResults;
-
-      updates.push({ id: entryId, partial: { lastReferenced: now, contributors, referencedBy, executionResults } });
-      events.push({ entryId, contributor: contributor || 'unknown', timestamp: now, success });
+      updates.push({ id: entryId, partial: update.partial });
+      events.push(update.event);
     }
 
-    // 一次落盘：applyAll 循环内只更新内存索引、结束一次 writeIndex（空批零读写）。
-    // 落盘成功前不触发任何回调；抛错则整批中断上抛，由调用方 fail-open 兜底。
-    // preloaded 作为合并基线传入：批内条目零重复 get（D7 引用复用）。
     this.store.applyAll(updates, preloaded);
-
-    // 批量落盘成功后才逐条触发消费回调（去重/未知 id 不在 events 内，天然不触发）
-    for (const event of events) {
-      for (const cb of this.onReferenceCallbacks) {
-        // 显式 fail-open（attempt）：消费回调是外挂监听，崩了不拖死引用记账主流程
-        attempt(() => cb(event), () => undefined);
-      }
-    }
+    for (const event of events) this.emitReference(event);
   }
 
   /**
@@ -298,17 +258,12 @@ export class KnowledgeLifecycle {
       tags: [...entry.tags, 'skillCandidate'],
     });
 
-    // Emit event for downstream consumers
-    const now = new Date().toISOString();
-    for (const cb of this.onReferenceCallbacks) {
-      // 显式 fail-open（attempt）：外挂监听回调失败不拖死标记主流程
-      attempt(() => cb({
-        entryId,
-        contributor: 'lifecycle',
-        timestamp: now,
-        context: 'skillCandidate:marked',
-      }), () => undefined);
-    }
+    this.emitReference({
+      entryId,
+      contributor: 'lifecycle',
+      timestamp: new Date().toISOString(),
+      context: 'skillCandidate:marked',
+    });
 
     return true;
   }
@@ -348,17 +303,12 @@ export class KnowledgeLifecycle {
       tags: [...entry.tags, 'constraintCandidate'],
     });
 
-    // Emit event for downstream consumers
-    const now = new Date().toISOString();
-    for (const cb of this.onReferenceCallbacks) {
-      // 显式 fail-open（attempt）：外挂监听回调失败不拖死标记主流程
-      attempt(() => cb({
-        entryId,
-        contributor: 'lifecycle',
-        timestamp: now,
-        context: 'constraintCandidate:marked',
-      }), () => undefined);
-    }
+    this.emitReference({
+      entryId,
+      contributor: 'lifecycle',
+      timestamp: new Date().toISOString(),
+      context: 'constraintCandidate:marked',
+    });
 
     return true;
   }

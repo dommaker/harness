@@ -84,13 +84,12 @@ export function fsyncDirectoryBestEffort(dir: string): void {
 }
 
 /**
- * 清理目录里的本模块原子写残留临时文件，返回清理数量。
+ * 清理目录里的本模块原子写残留临时文件。
  * 只删常规文件、只删本模块形状 `<target>.<pid>-<rand>.tmp`（isAtomicTmpFile）；
  * 锁内调用（清理与写入互斥，不会删掉正在写的 tmp）。
  */
-export function cleanStaleTempFiles(dir: string): number {
-  if (!fs.existsSync(dir)) return 0;
-  let cleaned = 0;
+export function cleanStaleTempFiles(dir: string): void {
+  if (!fs.existsSync(dir)) return;
   for (const name of fs.readdirSync(dir)) {
     if (!isAtomicTmpFile(name)) continue;
     const full = path.join(dir, name);
@@ -103,10 +102,8 @@ export function cleanStaleTempFiles(dir: string): number {
     if (!stat.isFile()) continue; // 不碰目录（有人手工建了一个叫 x.tmp 的目录）
     try {
       fs.unlinkSync(full);
-      cleaned++;
     } catch {
       // 清理失败不阻塞写路径（可能是活跃写——锁已排除本进程，跨进程残留下轮再清）
     }
   }
-  return cleaned;
 }

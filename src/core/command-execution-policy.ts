@@ -11,7 +11,7 @@
  *   走内部执行口 runForExitCode（退出码判定 + 4KiB 末段输出契约），其余命令族走
  *   execute 口；spawn 启动失败/超时等执行通道故障由消费方译成 toolFailed，
  *   与对象检查 fail 分开（事实层 execution='failed'）
- * - onExecuted（内部钩子）：任一执行口真实完成后回调，RunFactory 据此推进
+ * - onExecuted（内部钩子）：任一执行口真实完成后回调，createRun 据此推进
  *   项目快照观察代际（副作用后文件缓存失效）；read-only 零执行不触发
  * - 命令发现（plan*）：项目 YAML 声明命令的清单数据源 + 人读渲染（formatCommandPlan），
  *   三命令共享，不各抄一份。清单只收**会执行**的声明命令：
@@ -48,23 +48,25 @@ const FAILURE_TAIL_BYTES = 4096;
  */
 export const DEFAULT_INTERNAL_TIMEOUT_MS = 300_000;
 
-/**
- * 真实 shell 命令执行（缺省执行缝）
- *
- * 语义自 exec 模板原样迁入（harness#181 保护面）：detached 成组，超时整组 SIGKILL
- * （shell 的子孙进程一并终止，不留孤儿），stdout/stderr 各至多留 MAX_STREAM_CHARS。
- */
-export function runShellCommand(command: string, cwd: string, timeoutMs: number): Promise<ExecutedCommand> {
+interface ShellExecution {
+  execution: ExecutedCommand;
+  tail: string;
+}
+
+/** 进程管理只此一份；两种执行口分别消费首段分流通和末段合并流。 */
+function spawnShell(command: string, cwd: string, timeoutMs: number): Promise<ShellExecution> {
   return new Promise((resolve) => {
-    // detached 成组：超时整组 SIGKILL，shell 的子孙进程一并终止，不留孤儿拖住机器
     const child = spawn(command, { cwd, shell: true, detached: true });
     let stdout = '';
     let stderr = '';
+    let tail = Buffer.alloc(0);
     let truncated = false;
     let timedOut = false;
     let settled = false;
 
     const collect = (chunk: Buffer, current: string): string => {
+      const merged = Buffer.concat([tail, chunk]);
+      tail = merged.length > FAILURE_TAIL_BYTES ? merged.subarray(merged.length - FAILURE_TAIL_BYTES) : merged;
       if (current.length >= MAX_STREAM_CHARS) {
         truncated = true;
         return current;
@@ -78,7 +80,10 @@ export function runShellCommand(command: string, cwd: string, timeoutMs: number)
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ ...partial, timedOut, stdout, stderr, truncated });
+      resolve({
+        execution: { ...partial, timedOut, stdout, stderr, truncated },
+        tail: tail.toString('utf8').trim(),
+      });
     };
 
     const timer = setTimeout(() => {
@@ -86,7 +91,6 @@ export function runShellCommand(command: string, cwd: string, timeoutMs: number)
       try {
         if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
       } catch {
-        // 进程组 kill 失败（竞态：子进程已退，ESRCH）→ 退化单进程 kill，best-effort 收尾
         child.kill('SIGKILL');
       }
     }, timeoutMs);
@@ -99,51 +103,19 @@ export function runShellCommand(command: string, cwd: string, timeoutMs: number)
   });
 }
 
-/**
- * command_success 族真实执行（内部执行口缺省实现）
- *
- * 只看退出码，输出只留合并流的末尾 FAILURE_TAIL_BYTES 字节——刻意不缓冲全量输出：
- * 旧写法走 exec（缺省 maxBuffer 1MiB），被测命令输出超线即被 Node 砍进程并报
- * `stdout maxBuffer length exceeded`，于是「跑了一堆输出的成功命令」判成失败
- * （绿测试报成红）。末段留 4KiB 是因为失败摘要正落在输出尾部，够诊断即可。
- *
- * 与 runShellCommand 的差异：流保留策略是「末段」而非「首段 8KiB」——
- * 失败诊断要看的是输出尾部；超时同样整组 SIGKILL。
- */
+/** 默认执行口：stdout/stderr 各保留首段 8KiB。 */
+export function runShellCommand(command: string, cwd: string, timeoutMs: number): Promise<ExecutedCommand> {
+  return spawnShell(command, cwd, timeoutMs).then(({ execution }) => execution);
+}
+
+/** command_success 执行口：只看退出码，合并流只保留末尾 4KiB。 */
 export function runShellCommandForExitCode(command: string, cwd: string, timeoutMs: number): Promise<CommandExitResult> {
-  return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, detached: true });
-    let tail = Buffer.alloc(0);
-    let timedOut = false;
-    let settled = false;
-
-    const keep = (chunk: Buffer) => {
-      const merged = Buffer.concat([tail, chunk]);
-      tail = merged.length > FAILURE_TAIL_BYTES ? merged.subarray(merged.length - FAILURE_TAIL_BYTES) : merged;
-    };
-
-    const finish = (code: number | null, spawnError?: string): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ code: code === null ? 1 : code, tail: tail.toString('utf8').trim(), timedOut, spawnError });
-    };
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        child.kill('SIGKILL');
-      }
-    }, timeoutMs);
-    timer.unref();
-
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
-    child.on('error', (err) => finish(null, err.message));
-    child.on('close', (code) => finish(code));
-  });
+  return spawnShell(command, cwd, timeoutMs).then(({ execution, tail }) => ({
+    code: execution.code === null ? 1 : execution.code,
+    tail,
+    timedOut: execution.timedOut,
+    spawnError: execution.spawnError,
+  }));
 }
 
 /**
@@ -153,7 +125,7 @@ export function runShellCommandForExitCode(command: string, cwd: string, timeout
  * - execute 注入 = 执行缝（测试注入计数替身，证明 read-only 下零调用；
  *   普通模式证明经替身真实执行）
  * - 库调用方不创建策略 = 消费方缺省默认执行（行为兼容）
- * - onExecuted（内部钩子，RunFactory 接线）：任一执行口真实完成后回调——
+ * - onExecuted（内部钩子，createRun 接线）：任一执行口真实完成后回调——
  *   推进项目快照观察代际（ADR-0045 Phase 3）。read-only/未授权零执行，回调不触发
  */
 export function createCommandExecutionPolicy(options?: {

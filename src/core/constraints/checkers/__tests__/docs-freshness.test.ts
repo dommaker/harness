@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { docsFreshness } from '../docs-freshness';
 import { buildCheckEnv, normalizeCheckOutcome, type CheckOutcome } from '../types';
-import { collectSourceFiles } from '../../capabilities-reconcile';
+import { collectSourceFiles } from '../../../../test-setup/source-files';
 import { createProjectFixture } from '../../../../test-setup/project-fixture';
 import type { ConstraintContext } from '../../../../types/constraint';
 

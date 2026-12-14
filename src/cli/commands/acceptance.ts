@@ -13,11 +13,12 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as yaml from '../../utils/yaml';
 import { SpecAcceptanceGate } from '../../gates/acceptance';
+import { gateResult } from '../../gates/types';
 import { parseTasksFile, type TasksFile } from '../../gates/tasks-file';
 import { isRecord } from '../../utils/guards';
 import { errorMessage } from '../../utils/error';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
-import { reportGateDecision, reportGateError } from '../gate-command';
+import { reportGateResult, reportGateError } from '../gate-command';
 
 
 export interface AcceptanceOptions {
@@ -52,12 +53,11 @@ export async function acceptance(
   });
 
   try {
-    const decision = await gate.evaluate({
-      projectPath,
-      taskId: options.taskId,
-    });
+    const startedAt = Date.now();
+    const checked = await gate.check({ projectPath, taskId: options.taskId });
+    const result = gateResult('acceptance', checked.passed, checked.message, startedAt, checked.details);
 
-    return reportGateDecision(
+    return reportGateResult(
       io,
       {
         gateId: 'acceptance',
@@ -74,7 +74,7 @@ export async function acceptance(
             ? (r.details.uncheckedCriteria as string[]).map((criteria: string) => chalk.red(`   - ${criteria}`))
             : [],
       },
-      decision
+      result
     );
   } catch (error) {
     return reportGateError(io, 'acceptance', '验收标准', error);

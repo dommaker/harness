@@ -11,7 +11,7 @@
 
 import { execAsync } from '../../../utils/exec';
 import { security, auditDetails } from '../security';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 
 jest.mock('../../../utils/exec', () => {
   const actual = jest.requireActual('../../../utils/exec');

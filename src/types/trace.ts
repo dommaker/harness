@@ -101,7 +101,7 @@ export interface ExecutionTrace {
   /** trace 模式版本：v1 行缺省（无此字段），v2 行恒为 2 */
   schemaVersion?: 2;
 
-  /** 本 run 唯一 ID（RunFactory 装配注入；故障诊断携带 runId 定位） */
+  /** 本 run 唯一 ID（createRun 装配注入；故障诊断携带 runId 定位） */
   runId?: string;
 
   /** 调用来源（cli/http/mcp/library；基线分源统计） */
@@ -184,23 +184,6 @@ export function normalizeTraceOutcome(trace: ExecutionTrace): NormalizedTraceOut
  */
 export function traceSchemaVersion(trace: ExecutionTrace): 'v1' | 'v2' {
   return trace.schemaVersion === 2 || trace.execution ? 'v2' : 'v1';
-}
-
-/**
- * trace 写入延迟统计（TraceCollector.getWriteStats，进程内可测面）
- *
- * 逐条 record() 的 appendJsonl 耗时累计——CLI status/report 是新进程读不到本统计
- * （那是真实的采集边界，不是 0）；内嵌消费方（长驻进程）经本面拿到真实写入延迟。
- */
-export interface TraceWriteStats {
-  /** 累计写入条数 */
-  writes: number;
-  /** 累计写入耗时（ms） */
-  totalMs: number;
-  /** 平均单次写入耗时（ms；writes=0 时为 0） */
-  avgMs: number;
-  /** 单次最大写入耗时（ms） */
-  maxMs: number;
 }
 
 /**

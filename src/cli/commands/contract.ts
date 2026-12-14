@@ -12,7 +12,7 @@ import * as yaml from '../../utils/yaml';
 import { ContractGate } from '../../gates/contract';
 import { errorMessage } from '../../utils/error';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
-import { reportGateDecision, reportGateError } from '../gate-command';
+import { reportGateResult, reportGateError } from '../gate-command';
 
 export interface ContractOptions {
   /** 项目路径 */
@@ -54,9 +54,9 @@ export async function contract(
   });
 
   try {
-    const decision = await gate.evaluate({ projectPath });
+    const result = await gate.check({ projectPath });
 
-    return reportGateDecision(
+    return reportGateResult(
       io,
       {
         gateId: 'contract',
@@ -95,7 +95,7 @@ export async function contract(
           return lines;
         },
       },
-      decision
+      result
     );
   } catch (error) {
     return reportGateError(io, 'contract', '契约门控', error);

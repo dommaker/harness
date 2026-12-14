@@ -14,7 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as yaml from '../../../utils/yaml';
 import { init, type InitOptions } from '../init';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 
 jest.mock('chalk', () => ({
   blue: jest.fn((s: string) => s),

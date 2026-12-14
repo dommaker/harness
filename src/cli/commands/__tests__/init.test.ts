@@ -3,7 +3,7 @@
  */
 
 import { init } from '../init';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import * as fs from 'fs/promises';
 
 // Mock fs/promises

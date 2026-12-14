@@ -20,7 +20,8 @@ import {
 import type { CommandExecutionPolicy } from '../../types/command-execution-policy';
 import type { ExecutionTrace } from '../../types/trace';
 import type { RunFactReport } from '../../types/run-facts';
-import { FAILURE_REASON_CODES, NOT_RUN_REASON_CODES } from '../../types/run-facts';
+import { FAILURE_REASON_CODES } from '../../types/run-facts';
+import { constraintResultToFact } from '../run-facts/facts';
 import { CONSTRAINTS, isGateConstraint } from './definitions';
 import type { MergedConstraintsConfig } from '../../types/project-config';
 import { matchesTrigger } from './triggers';
@@ -32,10 +33,8 @@ import { createRunEnv, type RunEnv } from './run-env';
  * trace 记录器最小接口（工单 15 decycle 收尾，harness#88）
  *
  * core 不上行依赖 monitoring：记录器经**构造参数**注入，未注入 = no-op
- * （默认无副作用）。真实收集器由组合根接线——bootstrap 面经
- * `assembleConstraintChecker(projectPath)`（bootstrapHarness 用），执行面经
- * RunFactory 的 traceRecorder 注入（ADR-0044，CLI check/report 用；
- * 收集器本体经 `bootstrap/createTraceRecorder` 取）。
+ * （默认无副作用）。bootstrap 直接构造带 TraceCollector 的 checker；
+ * CLI check/report 经 createRun 注入 `bootstrap/createTraceRecorder` 的收集器。
  */
 export interface TraceRecorder {
   record(trace: ExecutionTrace): void;
@@ -45,38 +44,9 @@ export interface TraceRecorder {
 const NOOP_TRACE_RECORDER: TraceRecorder = { record: () => undefined };
 
 /**
- * ConstraintResult → trace 五轴（ADR-0046：与 facts.ts constraintResultToFact 同口径）
- *
- * 故障组 reasonCode → failed（finding 缺省）；skipped + not_run 组 → not_run；
- * skipped + ConventionAbsent/无 reasonCode → completed + not_applicable；
- * skipped + 其余 → completed + unknown；正常 → completed + pass/fail。
- */
-function traceOutcomeOf(result: ConstraintResult): {
-  execution: 'not_run' | 'completed' | 'failed';
-  finding?: 'pass' | 'fail' | 'not_applicable' | 'unknown';
-} {
-  const reasonCode = result.reasonCode;
-  if (reasonCode && FAILURE_REASON_CODES.includes(reasonCode)) {
-    return { execution: 'failed' };
-  }
-  if (result.skipped) {
-    if (reasonCode && NOT_RUN_REASON_CODES.includes(reasonCode)) {
-      return { execution: 'not_run' };
-    }
-    if (!reasonCode || reasonCode === 'ConventionAbsent') {
-      return { execution: 'completed', finding: 'not_applicable' };
-    }
-    return { execution: 'completed', finding: 'unknown' };
-  }
-  return { execution: 'completed', finding: result.satisfied ? 'pass' : 'fail' };
-}
-
-/**
  * 约束检查器
  */
 export class ConstraintChecker {
-  private static instance: ConstraintChecker;
-
   /** trace 记录器（构造注入；缺省 no-op） */
   private readonly traceRecorder: TraceRecorder;
 
@@ -101,7 +71,7 @@ export class ConstraintChecker {
   /**
    * trace v2 运行元数据（ADR-0046：runId/source 盖章）
    *
-   * RunFactory 装配注入——一次 run 一份，写进每条 v2 trace；未注入（裸构造/
+   * createRun 装配注入——一次 run 一份，写进每条 v2 trace；未注入（裸构造/
    * 旧调用方）的 trace 无 runId/source 字段，读取侧归 'unknown' 源。
    */
   private readonly traceRunMeta?: { runId: string; source: RunFactReport['source'] };
@@ -116,32 +86,6 @@ export class ConstraintChecker {
     this.commandPolicy = commandPolicy;
     this.onCheckResult = onCheckResult;
     this.traceRunMeta = traceRunMeta;
-  }
-
-  /**
-   * 获取单例实例（未接线记录器的默认实例：不写 trace）
-   *
-   * 本实例不再持有任何 run 级缓存（srcScan 缓存已归属 RunEnv，P1.1）——
-   * 单例只剩「免构造的默认评估器」职责，跨调用隔离由调用链上的
-   * RunEnv（一次 run 一份）保证。
-   */
-  static getInstance(): ConstraintChecker {
-    if (!ConstraintChecker.instance) {
-      ConstraintChecker.instance = new ConstraintChecker();
-    }
-    return ConstraintChecker.instance;
-  }
-
-  /**
-   * 获取当前的约束集合（内置 + 自定义）
-   *
-   * 纯查询，无副作用（ADR-0006：原 `.check` 装配已随唯一消费者
-   * interceptor 的删除一并移除，ADR-0004）。
-   *
-   * @param customConfig 可选，per-request 自定义配置；不传则返回内置约束集
-   */
-  getConstraints(customConfig?: MergedConstraintsConfig | null): Record<string, Constraint> {
-    return customConfig ? customConfig.constraints : CONSTRAINTS;
   }
 
   /**
@@ -194,8 +138,8 @@ export class ConstraintChecker {
    *
    * v2 行（ADR-0046）：除 v1 旧字段外，携带 schemaVersion=2、runId/source 与
    * 五轴 execution/finding/reasonCode——旧字段（result/skipReason）照旧写，
-   * 旧读取方在混合文件上行为不变。分类口径与 facts.ts 的 constraintResultToFact
-   * 逐条一致（写入侧与读取侧归一同源）；block 抛错发生在 recordTrace 之后，
+   * 旧读取方在混合文件上行为不变。分类直接复用 constraintResultToFact；
+   * block 抛错发生在 recordTrace 之后，
    * 已完成检查的 trace 全部落盘。
    */
   private recordTrace(
@@ -203,7 +147,7 @@ export class ConstraintChecker {
     checkResult: ConstraintResult,
     context: ConstraintContext
   ): void {
-    const { execution, finding } = traceOutcomeOf(checkResult);
+    const { execution, finding } = constraintResultToFact(checkResult);
     // 故障结果旧字段记 'skip'（ADR-0044：trace 记 skip 带故障详情，不进旧读取方
     // 的 pass/fail 分母）——v2 读取方看 execution='failed'，两口径不冲突
     const isFailure = execution === 'failed';
@@ -310,7 +254,7 @@ export class ConstraintChecker {
     warnings: Constraint[];
   } {
     const operations = [context.operation, ...(context.extraTriggers ?? [])];
-    const constraints = this.getConstraints(customConfig);
+    const constraints = customConfig?.constraints ?? CONSTRAINTS;
 
     const applicable = Object.values(constraints).filter(constraint =>
       isGateConstraint(constraint) && matchesTrigger(constraint, operations)
@@ -393,9 +337,7 @@ export class ConstraintChecker {
       warningCount: 0,
     };
 
-    const constraints = this.getConstraints(customConfig);
-    // context.operation 为主触发条件，extraTriggers 为次级推断（ADR-0001），任一命中即匹配
-    const operations = [context.operation, ...(context.extraTriggers ?? [])];
+    const applicable = this.findApplicableConstraints(context, customConfig);
     // block 抛错前已收进的故障结果：随 ConstraintViolationError 带出，异常路径不丢诊断
     const faultsSoFar: ConstraintResult[] = [];
 
@@ -404,9 +346,7 @@ export class ConstraintChecker {
     // （ADR-0035：channel 非 gate 的条目不进入检查分发，两级同口径过滤）
     for (const severity of ['error', 'warning'] as const) {
       const bucket = severity === 'error' ? result.errors : result.warnings;
-      for (const constraint of Object.values(constraints).filter(c => c.severity === severity && isGateConstraint(c))) {
-        if (!matchesTrigger(constraint, operations)) continue;
-
+      for (const constraint of applicable[severity === 'error' ? 'errors' : 'warnings']) {
         let checkResult: ConstraintResult;
         try {
           checkResult = await this.check(constraint, context, run, env);
@@ -489,7 +429,7 @@ export class ConstraintChecker {
  * 快捷函数：检查单个约束
  *
  * 注：checkConstraints / collectConstraints 批量快捷函数已搬入 ./quick
- * （Phase 2 兼容 Adapter：经 RunFactory 装配收口，断 checker↔run-facts 模块环），
+ * （Phase 2 兼容 Adapter：经 createRun 装配收口，断 checker↔run-facts 模块环），
  * 包根导出不变。
  *
  * @param customConfig 可选，per-request 自定义配置；不传则返回内置约束集
@@ -499,8 +439,8 @@ export async function checkConstraint(
   context: ConstraintContext,
   customConfig?: MergedConstraintsConfig | null
 ): Promise<ConstraintResult> {
-  const checker = ConstraintChecker.getInstance();
-  const constraints = checker.getConstraints(customConfig);
+  const checker = new ConstraintChecker();
+  const constraints = customConfig?.constraints ?? CONSTRAINTS;
 
   const constraint = constraints[constraintId];
 

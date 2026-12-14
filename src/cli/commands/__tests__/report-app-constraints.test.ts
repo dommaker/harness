@@ -13,7 +13,7 @@
 import { describe, it, expect } from '@jest/globals';
 import * as path from 'path';
 import { report } from '../report';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 import { CONSTRAINTS } from '../../../core/constraints/definitions';
 import { matchesTrigger } from '../../../core/constraints/triggers';
 import { createProjectFixture } from '../../../test-setup/project-fixture';

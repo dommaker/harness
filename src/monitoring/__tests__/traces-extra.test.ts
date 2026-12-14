@@ -105,16 +105,6 @@ describe('TraceCollector', () => {
     expect(traces.length).toBeLessThanOrEqual(6); // 最多 6 个（包括当前）
   });
 
-  test('should provide stats', () => {
-    for (let i = 0; i < 10; i++) {
-      collector.recordPass(`constraint_${i}`, 'warning');
-    }
-
-    const stats = collector.getStats();
-    expect(stats.fileExists).toBe(true);
-    expect(stats.totalLines).toBe(10);
-  });
-
   test('should filter traces by result', () => {
     collector.recordFail('constraint_a', 'warning');
     collector.recordPass('constraint_b', 'warning');

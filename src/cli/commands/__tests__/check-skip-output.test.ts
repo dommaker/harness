@@ -5,7 +5,7 @@
  */
 
 import { check } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 
 // Mock fs
 jest.mock('fs', () => ({

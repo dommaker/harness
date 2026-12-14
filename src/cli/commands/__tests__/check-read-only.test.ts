@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { check } from '../check';
 import type { CheckOptions } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 const APP_YML = (command: string): string => [

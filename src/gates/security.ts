@@ -13,8 +13,7 @@
 import { execAsync } from '../utils/exec';
 import { isRecord } from '../utils/guards';
 import { gateResult, fromError } from './types';
-import type { GateResult, SecurityGateContext, SecurityGateConfig, Gate, GateDecision } from './types';
-import { decisionFromResult } from './decision';
+import type { GateResult, SecurityGateContext, SecurityGateConfig } from './types';
 
 /**
  * 默认审计固定可信 registry（D4）：npm 命令行 `--registry` 旗标优先于项目
@@ -60,7 +59,7 @@ function viaTitle(via: NpmVulnerability['via']): string | undefined {
 /**
  * 安全门禁
  */
-export class SecurityGate implements Gate {
+export class SecurityGate {
   readonly id = 'security';
   private config: SecurityGateConfig;
 
@@ -76,13 +75,6 @@ export class SecurityGate implements Gate {
   }
 
   /**
-   * 统一门禁接口（G1）：执行细节私有，决策三态由 scan() 报告推导
-   */
-  async evaluate(context: SecurityGateContext): Promise<GateDecision> {
-    return decisionFromResult(await this.scan(context));
-  }
-
-  /**
    * 扫描安全漏洞
    */
   async scan(context: SecurityGateContext): Promise<GateResult> {
@@ -93,7 +85,7 @@ export class SecurityGate implements Gate {
       // 缺省（未给命令）落到 detectScanCommand()——本行曾因构造器兜空串而恒停在第二级（#138）。
       const scanCommand = context.securityScanCommand ??
         this.config.scanCommand ??
-        this.detectScanCommand(context.projectPath);
+        `npm audit --json --registry ${TRUSTED_NPM_REGISTRY}`;
 
       const result = await this.runScan(scanCommand, context.projectPath);
 
@@ -123,14 +115,6 @@ export class SecurityGate implements Gate {
     } catch (error: unknown) {
       return fromError('security', '安全扫描失败', error, startTime);
     }
-  }
-
-  /**
-   * 检测扫描命令
-   */
-  private detectScanCommand(_projectPath: string): string {
-    // 默认使用 npm audit，固定可信 registry（D4，见 TRUSTED_NPM_REGISTRY）
-    return `npm audit --json --registry ${TRUSTED_NPM_REGISTRY}`;
   }
 
   /**

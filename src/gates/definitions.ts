@@ -1,7 +1,7 @@
 /**
  * 门禁定义表（G1：定义即注册的单一定义源）
  *
- * - 每个门禁在此声明 id / description / CLI 元数据；
+ * - 每个门禁在此声明 id / CLI 元数据；
  *   「定义↔实现」闭环由 `__tests__/definitions.test.ts` 断言（registry.ts 已删，
  *   闭环保护改测试形状承载）。
  * - CLI 元数据即 CommandDefinition（架构评审候选8，ADR-0007：形状对齐通用
@@ -23,10 +23,8 @@ import { requireNumericFlag } from '../utils/numeric-flag';
  * 门禁定义
  */
 export interface GateDefinition {
-  /** 门禁 id（与实现 Gate.id 一致） */
+  /** 门禁 id（与实现类的 id 一致） */
   id: string;
-  /** 一句话描述 */
-  description: string;
   /** CLI 元数据（形状 = CommandDefinition，bin/harness.js 通用引擎驱动生成） */
   cli: CommandDefinition;
 }
@@ -37,7 +35,6 @@ export interface GateDefinition {
 export const GATE_DEFINITIONS: GateDefinition[] = [
   {
     id: 'acceptance',
-    description: '验收标准门控，检查任务是否满足验收标准',
     cli: {
       command: 'acceptance',
       alias: 'acc',
@@ -54,12 +51,10 @@ export const GATE_DEFINITIONS: GateDefinition[] = [
       subcommandStrict: false,
       bareRunsAction: true,
       action: { module: 'acceptance', export: 'acceptance' },
-      mapActionArgs: (_positionals, options) => [options],
     },
   },
   {
     id: 'command',
-    description: '命令黑名单门控，检查命令是否在禁用列表',
     cli: {
       command: 'command',
       alias: 'cmd',
@@ -76,7 +71,6 @@ export const GATE_DEFINITIONS: GateDefinition[] = [
   },
   {
     id: 'contract',
-    description: 'API 契约门控，检查 OpenAPI Schema',
     cli: {
       command: 'contract',
       argument: '[subcommand]',
@@ -91,12 +85,10 @@ export const GATE_DEFINITIONS: GateDefinition[] = [
       subcommandStrict: false,
       bareRunsAction: true,
       action: { module: 'contract', export: 'contract' },
-      mapActionArgs: (_positionals, options) => [options],
     },
   },
   {
     id: 'performance',
-    description: '性能门控，检查性能指标',
     cli: {
       command: 'performance',
       alias: 'perf',
@@ -122,7 +114,6 @@ export const GATE_DEFINITIONS: GateDefinition[] = [
   },
   {
     id: 'review',
-    description: '代码审查门控，检查审查状态',
     cli: {
       command: 'review',
       argument: '[subcommand]',
@@ -151,7 +142,6 @@ export const GATE_DEFINITIONS: GateDefinition[] = [
   },
   {
     id: 'security',
-    description: '安全门控，检查安全漏洞',
     cli: {
       command: 'security',
       alias: 'sec',
@@ -173,7 +163,6 @@ export const GATE_DEFINITIONS: GateDefinition[] = [
       subcommandStrict: false,
       bareRunsAction: true,
       action: { module: 'security', export: 'security' },
-      mapActionArgs: (_positionals, options) => [options],
     },
   },
 ];

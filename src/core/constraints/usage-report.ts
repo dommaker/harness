@@ -85,8 +85,7 @@ export interface IntegrationHealthEntry {
  * trace 基线（ADR-0046：新旧按 schemaVersion/source 分开）
  *
  * 计数口径 = 合法 trace 行（坏行走 skippedLines 面）。traceBytes 是 trace 文件
- * 真实字节数（statSync）；写入延迟不在本面——那是写入进程内 TraceCollector
- * getWriteStats() 的统计，读侧进程拿不到是真实采集边界（absent，非 0）。
+ * 真实字节数（statSync）。
  */
 export interface TraceBaselines {
   bySchemaVersion: { v1: number; v2: number };

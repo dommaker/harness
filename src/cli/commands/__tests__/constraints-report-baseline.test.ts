@@ -8,9 +8,11 @@
  * - 文本输出带集成健康段与 trace 基线行。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
 import * as path from 'path';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import { createProjectFixture, writeProjectTraces } from '../../../test-setup/project-fixture';
 import { constraintsReport, buildMachineBaseline, renderExportMarkdown } from '../constraints-report';
 import { buildConstraintsUsageReport } from '../../../core/constraints/usage-report';

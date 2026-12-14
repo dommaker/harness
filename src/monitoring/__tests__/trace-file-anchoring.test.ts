@@ -70,11 +70,10 @@ describe('TraceCollector 落点锚根（harness#139）', () => {
     expect(fs.existsSync(path.join(cwdSide, 'logs', 'custom.log'))).toBe(false);
   });
 
-  it('读侧同锚：另一实例按同一 projectPath 构造，read()/getStats() 读到刚写的记录', () => {
+  it('读侧同锚：另一实例按同一 projectPath 构造，read() 读到刚写的记录', () => {
     new TraceCollector({ projectPath: projectSide }).record(trace('roundtrip'));
 
     const reader = new TraceCollector({ projectPath: projectSide });
     expect(reader.read().map(t => t.constraintId)).toEqual(['roundtrip']);
-    expect(reader.getStats().totalLines).toBe(1);
   });
 });

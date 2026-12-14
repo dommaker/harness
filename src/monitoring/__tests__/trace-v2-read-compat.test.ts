@@ -9,19 +9,14 @@
  *   evaluated 分母 = pass + fail + unknown（not_run 不进分母）；
  *   v1 纯数据与旧统计口径逐条等价；
  * - 分版本/分源基线（schemaVersionBaseline / sourceBaseline）；
- * - TraceCollector.getWriteStats：写入延迟真实可测（进程内面）。
  */
 
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import {
   normalizeTraceOutcome,
   traceSchemaVersion,
   type ExecutionTrace,
 } from '../../types/trace';
 import { summarizeTraces } from '../trace-analyzer';
-import { TraceCollector } from '../traces';
 
 describe('normalizeTraceOutcome — v1 兼容映射', () => {
   const base = { constraintId: 'c', severity: 'error' as const, timestamp: 1 };
@@ -147,31 +142,5 @@ describe('summarizeTraces — 五轴分桶与基线（ADR-0046）', () => {
     expect(s.notRunCount).toBe(1);
     expect(s.evaluatedChecks).toBe(0);
     expect(s.schemaVersionBaseline).toEqual({ v1: 1, v2: 1 });
-  });
-});
-
-describe('TraceCollector.getWriteStats — 写入延迟可测（ADR-0046）', () => {
-  it('逐条累计真实值：writes/totalMs/avgMs/maxMs', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-writestats-'));
-    try {
-      const collector = new TraceCollector({ projectPath: dir });
-      // 全新实例：没写过 = 全 0（「真没写」，不是采集不到）
-      expect(collector.getWriteStats()).toEqual({ writes: 0, totalMs: 0, avgMs: 0, maxMs: 0 });
-
-      const n = 50;
-      for (let i = 0; i < n; i++) {
-        collector.record({
-          constraintId: 'c', severity: 'error', timestamp: i, result: 'pass',
-          schemaVersion: 2, execution: 'completed', finding: 'pass',
-        });
-      }
-      const stats = collector.getWriteStats();
-      expect(stats.writes).toBe(n);
-      expect(stats.totalMs).toBeGreaterThanOrEqual(0);
-      expect(stats.avgMs).toBeCloseTo(stats.totalMs / n);
-      expect(stats.maxMs).toBeGreaterThanOrEqual(stats.avgMs);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

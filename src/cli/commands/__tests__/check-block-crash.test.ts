@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import * as path from 'path';
 import { check } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { TEMPLATES } from '../../../core/constraints/checkers';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 

@@ -311,14 +311,6 @@ export class SpecValidator {
     // specs 目录下的文件
     if (filePath.includes('specs/') || filePath.includes('spec/')) return true;
     
-    // 符合配置的文件模式
-    for (const pattern of this.config.files) {
-      if (pattern.startsWith('specs/')) {
-        // 检查路径是否匹配
-        if (filePath.includes('/specs/')) return true;
-      }
-    }
-    
     return false;
   }
 

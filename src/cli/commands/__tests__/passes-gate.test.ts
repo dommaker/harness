@@ -3,7 +3,7 @@
  */
 
 import { runPassesGate, checkCoverage } from '../passes-gate';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import * as fs from 'fs/promises';
 import { PassesGate } from '../../../core/validators/passes-gate';
 import { execAsync } from '../../../utils/exec';

@@ -2,8 +2,10 @@
  * failure CLI 命令测试
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import * as path from 'path';
 import * as os from 'os';
 import { FailureRecorder } from '../../../failure/recorder';

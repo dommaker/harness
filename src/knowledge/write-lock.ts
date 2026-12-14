@@ -35,12 +35,6 @@ export interface WriteLockOwner {
 }
 
 export interface WriteLockHandle {
-  owner: WriteLockOwner;
-  /** 实际等待时长（毫秒）；0 = 立即获得 */
-  waitMs: number;
-  /** 本次获得锁前是否回收过一个 stale 锁 */
-  staleRecovered: boolean;
-  /** 释放锁（token 已被他人接管时不动锁文件） */
   release(): void;
 }
 
@@ -98,9 +92,7 @@ export function acquireWriteLock(baseDir: string, options?: WriteLockOptions): W
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const lockPath = writeLockPath(baseDir);
   const owner = newOwner();
-  const startedAt = Date.now();
-  const deadline = startedAt + timeoutMs;
-  let staleRecovered = false;
+  const deadline = Date.now() + timeoutMs;
 
   for (;;) {
     let fd: number | undefined;
@@ -132,7 +124,6 @@ export function acquireWriteLock(baseDir: string, options?: WriteLockOptions): W
           } catch {
             // 残留 .stale- 文件由 tree-walker 排除在条目人口外，下次 cleanup 机会再清
           }
-          staleRecovered = true;
           continue; // 立即重试独占创建
         } catch {
           // rename 失败 = 有新持有者接管，继续轮询
@@ -147,12 +138,7 @@ export function acquireWriteLock(baseDir: string, options?: WriteLockOptions): W
     } finally {
       fs.closeSync(fd);
     }
-    return {
-      owner,
-      waitMs: Date.now() - startedAt,
-      staleRecovered,
-      release: () => releaseWriteLock(lockPath, owner),
-    };
+    return { release: () => releaseWriteLock(lockPath, owner) };
   }
 }
 

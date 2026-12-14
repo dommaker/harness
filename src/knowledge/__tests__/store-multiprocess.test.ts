@@ -6,7 +6,6 @@
  * - 每个 writer 的存活条目一条不丢
  * - index.json 为 v2、generation 前进
  * - 目录无锁/journal/tmp 残留
- * - 锁等待/stale 恢复等事件经 JSONL 回报（并发真实发生过的证据）
  */
 
 import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
@@ -28,7 +27,6 @@ jest.setTimeout(300_000);
 
 describe('真实多进程并发写（ADR-0043）', () => {
   let dir: string;
-  let statsPath: string;
 
   const repoRoot = path.resolve(__dirname, '..', '..', '..');
   const jestBin = path.join(repoRoot, 'node_modules', 'jest', 'bin', 'jest.js');
@@ -66,7 +64,6 @@ describe('真实多进程并发写（ADR-0043）', () => {
             ...process.env,
             KNOWLEDGE_MP_BASE_DIR: dir,
             KNOWLEDGE_MP_WRITER: String(writer),
-            KNOWLEDGE_MP_STATS: statsPath,
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         },
@@ -80,7 +77,6 @@ describe('真实多进程并发写（ADR-0043）', () => {
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-multiprocess-'));
-    statsPath = path.join(dir, '.mp-stats.jsonl');
 
     const results = await Promise.all(
       Array.from({ length: WRITERS }, (_, w) => runChild(w)),
@@ -133,26 +129,9 @@ describe('真实多进程并发写（ADR-0043）', () => {
     expect(names.filter(isAtomicTmpFile)).toHaveLength(0);
   });
 
-  it('事件回报：锁等待真实发生过（并发证据），计数与 stats 一致', () => {
-    const lines = fs.readFileSync(statsPath, 'utf-8').trim().split('\n').filter(Boolean);
-    const events = lines.map(l => JSON.parse(l) as { writer: string; kind: string });
-    expect(events.length).toBeGreaterThan(WRITERS * 5); // 每 writer 至少 10 次变异，事件不应缺席
-
-    const lockWaits = events.filter(e => e.kind === 'lock-wait');
-    expect(lockWaits.length).toBeGreaterThanOrEqual(1); // N 进程抢一把锁，等待几乎必然
-    for (const e of events) {
-      expect(['lock-wait', 'stale-lock-recovered', 'journal-recovered', 'temp-cleaned', 'rebuild']).toContain(e.kind);
-    }
-
-    // 无 stale 锁的人造现场：stale 恢复计数必须为 0（mtime 都新鲜）
-    expect(events.filter(e => e.kind === 'stale-lock-recovered')).toHaveLength(0);
-    expect(events.filter(e => e.kind === 'journal-recovered')).toHaveLength(0);
-  });
-
   it('写后 readIndex 的实例缓存指纹不被并发搞乱：新实例立即可读全量', () => {
     const fresh = new FileKnowledgeStore({ baseDir: dir });
     const indexIds = fresh.readIndex().map(e => e.id);
     expect(indexIds).toHaveLength(WRITERS * (BATCHES * BATCH_SIZE - DELETED_PER_WRITER + SINGLES));
-    expect(fresh.getWriteStats().mutations).toBe(0); // 纯读路径零持锁变异
   });
 });

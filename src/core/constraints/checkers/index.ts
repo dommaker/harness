@@ -24,7 +24,9 @@ import { contextDocSync } from './context-doc-sync';
 import { docsFreshness } from './docs-freshness';
 import { noHardcodedCredentials } from './no-hardcoded-credentials';
 import { governancePresence } from './governance-presence';
-import { regexScan, fileExists, execScript } from './templated';
+import { regexScan } from './templated/regex-scan';
+import { fileExists } from './templated/file-exists';
+import { execScript } from './templated/exec';
 import type { TemplatedCheckerFactory } from './types';
 
 const CHECKS: ConstraintCheck[] = [
@@ -112,13 +114,6 @@ export function getConstraintCheck(idOrConstraint: string | Constraint): Constra
     return factory.create(idOrConstraint.id, idOrConstraint.params ?? {});
   }
   return registry.get(idOrConstraint.id);
-}
-
-/**
- * 已注册的检查实现数量（诊断/测试用）
- */
-export function registeredCheckCount(): number {
-  return registry.size;
 }
 
 export {

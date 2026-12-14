@@ -1,15 +1,11 @@
 /**
  * token 估算尺子测试（正本 `knowledge/token-estimate.ts`）
  *
- * 钉三件事：① 换算规则本身（CJK 2 token/字、其余 0.25 token/字、向上取整）；
- * ② `KnowledgeQuery.estimateTokens` 委托同一实现（不长出第二把尺子，harness#197）；
- * ③ 码点边界按注释声明的范围走（Ext A / Unified / 兼容表意三段）。
+ * 钉换算规则（CJK 2 token/字、其余 0.25 token/字、向上取整）和码点边界。
  */
 
 import { describe, it, expect } from '@jest/globals';
 import { estimateTokens } from '../token-estimate';
-import { KnowledgeQuery } from '../query';
-import type { KnowledgeStore } from '../store';
 
 describe('estimateTokens', () => {
   it('空串为 0', () => {
@@ -45,10 +41,4 @@ describe('estimateTokens', () => {
     expect(estimateTokens('😀')).toBe(1); // 1 码点 × 0.25 → ceil 1
   });
 
-  it('KnowledgeQuery.estimateTokens 委托同一实现（同一把尺子）', () => {
-    const query = new KnowledgeQuery({} as unknown as KnowledgeStore);
-    for (const text of ['', 'abcd', '知识引擎', '知识abcd', '㐀䶿一鿿豈﫿']) {
-      expect(query.estimateTokens(text)).toBe(estimateTokens(text));
-    }
-  });
 });

@@ -14,7 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { check } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 
 type ReadCall = { file: string; via: 'readFileSync' | 'open' };

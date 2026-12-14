@@ -32,13 +32,9 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as yaml from '../utils/yaml';
 import type {
-  Gate,
-  GateDecision,
   SpecAcceptanceGateConfig,
   AcceptanceGateContext,
 } from './types';
-import { gateResult } from './types';
-import { decisionFromResult } from './decision';
 import { parseTasksFile } from './tasks-file';
 import type { TaskDefinition, TasksFile } from './tasks-file';
 
@@ -150,7 +146,7 @@ function tokenizeCommand(command: string): string[] {
 /**
  * 验收标准门禁
  */
-export class SpecAcceptanceGate implements Gate {
+export class SpecAcceptanceGate {
   readonly id = 'acceptance';
   private config: SpecAcceptanceGateConfig;
 
@@ -161,19 +157,6 @@ export class SpecAcceptanceGate implements Gate {
       e2eTestTimeout: 120000,
       ...config,
     };
-  }
-
-  /**
-   * 统一门禁接口（G1）：执行细节私有，决策三态由 check() 报告推导。
-   * AcceptanceGateResult 无 gate 字段，此处经 gateResult 构造器归一化为 GateResult
-   * 报告结构（本层约定不手拼 GateResult 字面量）。
-   */
-  async evaluate(context: AcceptanceGateContext): Promise<GateDecision> {
-    const startedAt = Date.now();
-    const result = await this.check(context);
-    return decisionFromResult(
-      gateResult('acceptance', result.passed, result.message, startedAt, result.details)
-    );
   }
 
   /**
@@ -197,15 +180,19 @@ export class SpecAcceptanceGate implements Gate {
       };
     }
 
-    // 检查特定任务或所有任务
+    // 检查特定任务或按配置检查任务集
     if (context.taskId) {
-      return this.checkSingleTask(tasks, context.taskId, context.projectPath);
-    } else if (this.config.checkAllTasks) {
-      return this.checkAllTasks(tasks, context.projectPath);
-    } else {
-      // 默认只检查已完成任务
-      return this.checkCompletedTasks(tasks, context.projectPath);
+      const task = tasks.tasks.find(t => t.id === context.taskId);
+      if (!task) {
+        return {
+          passed: false,
+          message: `Task not found: ${context.taskId}`,
+          timestamp: new Date().toISOString(),
+        };
+      }
+      return this.validateTask(task, context.projectPath);
     }
+    return this.checkTasks(tasks, context.projectPath, !this.config.checkAllTasks);
   }
 
   /**
@@ -225,27 +212,6 @@ export class SpecAcceptanceGate implements Gate {
     return parseTasksFile(yaml.load(content), tasksPath);
   }
 
-  /**
-   * 检查单个任务
-   */
-  private async checkSingleTask(
-    tasks: TasksFile,
-    taskId: string,
-    projectPath: string
-  ): Promise<AcceptanceGateResult> {
-    const task = tasks.tasks.find(t => t.id === taskId);
-
-    if (!task) {
-      return {
-        passed: false,
-        message: `Task not found: ${taskId}`,
-        timestamp: new Date().toISOString(),
-      };
-    }
-
-    return this.validateTask(task, projectPath);
-  }
-
   /** 聚合 details：按验收条件计数（逐任务累加），未满足项带任务 id 前缀 */
   private aggregateDetails(results: AcceptanceGateResult[]): AcceptanceGateDetails {
     let totalCriteria = 0;
@@ -263,48 +229,17 @@ export class SpecAcceptanceGate implements Gate {
     };
   }
 
-  /**
-   * 检查所有任务
-   */
-  private async checkAllTasks(
+  /** 检查全部任务，或只检查已完成任务 */
+  private async checkTasks(
     tasks: TasksFile,
-    projectPath: string
+    projectPath: string,
+    completedOnly: boolean
   ): Promise<AcceptanceGateResult> {
-    const results: AcceptanceGateResult[] = [];
+    const selected = completedOnly
+      ? tasks.tasks.filter(t => t.completed || t.status === 'done')
+      : tasks.tasks;
 
-    for (const task of tasks.tasks) {
-      results.push(await this.validateTask(task, projectPath));
-    }
-
-    const failedTasks = results.filter(r => !r.passed);
-
-    if (failedTasks.length === 0) {
-      return {
-        passed: true,
-        message: 'All tasks pass acceptance criteria',
-        timestamp: new Date().toISOString(),
-        details: this.aggregateDetails(results),
-      };
-    }
-
-    return {
-      passed: false,
-      message: `${failedTasks.length} task(s) fail acceptance criteria`,
-      timestamp: new Date().toISOString(),
-      details: this.aggregateDetails(results),
-    };
-  }
-
-  /**
-   * 检查已完成的任务
-   */
-  private async checkCompletedTasks(
-    tasks: TasksFile,
-    projectPath: string
-  ): Promise<AcceptanceGateResult> {
-    const completedTasks = tasks.tasks.filter(t => t.completed || t.status === 'done');
-
-    if (completedTasks.length === 0) {
+    if (completedOnly && selected.length === 0) {
       return {
         passed: true,
         message: 'No completed tasks to check',
@@ -313,25 +248,23 @@ export class SpecAcceptanceGate implements Gate {
     }
 
     const results: AcceptanceGateResult[] = [];
-    for (const task of completedTasks) {
+    for (const task of selected) {
       results.push(await this.validateTask(task, projectPath));
     }
 
     const failedTasks = results.filter(r => !r.passed);
-
-    if (failedTasks.length === 0) {
-      return {
-        passed: true,
-        message: 'All completed tasks pass acceptance criteria',
-        timestamp: new Date().toISOString(),
-      };
-    }
+    const passed = failedTasks.length === 0;
+    const scope = completedOnly ? 'completed ' : '';
+    const message = passed
+      ? `All ${scope}tasks pass acceptance criteria`
+      : `${failedTasks.length} ${scope}task(s) fail acceptance criteria`;
+    const includeDetails = !completedOnly || !passed;
 
     return {
-      passed: false,
-      message: `${failedTasks.length} completed task(s) fail acceptance criteria`,
+      passed,
+      message,
       timestamp: new Date().toISOString(),
-      details: this.aggregateDetails(results),
+      ...(includeDetails ? { details: this.aggregateDetails(results) } : {}),
     };
   }
 

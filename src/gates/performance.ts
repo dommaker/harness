@@ -21,8 +21,7 @@ import { readCoverageSummaryPct } from './coverage';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { gateResult, fromError } from './types';
-import type { GateResult, PerformanceGateContext, PerformanceGateConfig, PerformanceThresholds, Gate, GateDecision } from './types';
-import { decisionFromResult } from './decision';
+import type { GateResult, PerformanceGateContext, PerformanceGateConfig, PerformanceThresholds } from './types';
 
 // 默认超时时间（毫秒）
 const DEFAULT_TIMEOUTS = {
@@ -57,7 +56,7 @@ export interface ExtendedPerformanceGateConfig extends PerformanceGateConfig {
 /**
  * 性能门禁
  */
-export class PerformanceGate implements Gate {
+export class PerformanceGate {
   readonly id = 'performance';
   private config: Required<ExtendedPerformanceGateConfig>;
 
@@ -66,13 +65,6 @@ export class PerformanceGate implements Gate {
       thresholds: config.thresholds ?? {},
       coverageTimeout: config.coverageTimeout ?? DEFAULT_TIMEOUTS.coverage,
     };
-  }
-
-  /**
-   * 统一门禁接口（G1）：执行细节私有，决策三态由 check() 报告推导
-   */
-  async evaluate(context: PerformanceGateContext): Promise<GateDecision> {
-    return decisionFromResult(await this.check(context));
   }
 
   /**

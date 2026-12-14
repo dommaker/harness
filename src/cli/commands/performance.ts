@@ -8,7 +8,7 @@ import chalk from 'chalk';
 import { PerformanceGate, type ExtendedPerformanceGateConfig } from '../../gates/performance';
 import type { PerformanceThresholds } from '../../types/gate';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
-import { reportGateDecision, reportGateError } from '../gate-command';
+import { reportGateResult, reportGateError } from '../gate-command';
 
 export interface PerformanceOptions {
   /** 项目路径 */
@@ -55,9 +55,9 @@ export async function performance(
   const gate = new PerformanceGate(config);
 
   try {
-    const decision = await gate.evaluate({ projectPath });
+    const result = await gate.check({ projectPath });
 
-    return reportGateDecision(
+    return reportGateResult(
       io,
       {
         gateId: 'performance',
@@ -84,7 +84,7 @@ export async function performance(
             ? (r.details.failures as string[]).map((failure: string) => chalk.red(`   - ${failure}`))
             : [],
       },
-      decision
+      result
     );
   } catch (error) {
     return reportGateError(io, 'performance', '性能门控', error);

@@ -10,7 +10,7 @@
 import type { Constraint } from '../types/constraint';
 import type { ProjectConfig, MergedConstraintsConfig } from '../types/project-config';
 import { CONSTRAINTS } from './constraints/definitions';
-import { PRESETS_BY_NAME, STANDARD_PRESET } from '../presets';
+import { PRESETS_BY_NAME, STANDARD_PRESET } from '../presets/standard';
 import { filterEnabledEntries } from './effective-set';
 import { loadAppConstraints } from './app-constraints-loader';
 import { resolveRunEnv, type RunEnv, type RunTarget } from './constraints/run-env';
@@ -91,40 +91,18 @@ export class ProjectConfigLoader {
       console.error(`[harness] 未知预设 "${presetName}"，已回落 standard`);
       preset = STANDARD_PRESET;
     }
-    // preset 按 severity 分键；展开为「id → 是否启用」的单桶视图
-    const bySeverity = (severity: 'error' | 'warning'): Record<string, Constraint> =>
-      Object.fromEntries(Object.entries(CONSTRAINTS).filter(([, c]) => c.severity === severity));
-    const pick = (
-      source: Record<string, Constraint>,
-      ids: string[] | null
-    ): Record<string, Constraint> => {
-      if (ids === null) return { ...source };
-      const filtered: Record<string, Constraint> = {};
-      for (const id of ids) {
-        if (source[id]) filtered[id] = source[id];
-      }
-      return filtered;
-    };
-    const presetDisabled = (
-      source: Record<string, Constraint>,
-      ids: string[] | null
-    ): string[] => (ids === null ? [] : Object.keys(source).filter(id => !ids.includes(id)));
-
-    const errorConstraints = bySeverity('error');
-    const warningConstraints = bySeverity('warning');
-
     const unknownIds: string[] = [];
-    const result: MergedConstraintsConfig = {
-      constraints: {
-        ...pick(errorConstraints, preset.errors),
-        ...pick(warningConstraints, preset.warnings),
-      },
-      disabled: [
-        ...presetDisabled(errorConstraints, preset.errors),
-        ...presetDisabled(warningConstraints, preset.warnings),
-      ],
-      unknownIds,
-    };
+    const constraints: Record<string, Constraint> = {};
+    const disabled: string[] = [];
+    for (const severity of ['error', 'warning'] as const) {
+      const enabled = severity === 'error' ? preset.errors : preset.warnings;
+      for (const [id, constraint] of Object.entries(CONSTRAINTS)) {
+        if (constraint.severity !== severity) continue;
+        if (enabled === null || enabled.includes(id)) constraints[id] = constraint;
+        else disabled.push(id);
+      }
+    }
+    const result: MergedConstraintsConfig = { constraints, disabled, unknownIds };
 
     // 1. 并入应用层约束（.harness/constraints.yml，ADR-0033）：先进桶再走 config.yml
     //    筛选，enabled:false/retired 墓碑对应用层 id 才能同口径生效

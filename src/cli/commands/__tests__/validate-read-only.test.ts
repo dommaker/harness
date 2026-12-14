@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { validate } from '../validate';
 import type { ValidateOptions } from '../validate';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 const CHECKPOINTS_YML = (command: string): string => [

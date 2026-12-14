@@ -15,7 +15,7 @@
 
 import * as path from 'path';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { status } from '../status';
 
 const TRACE_REL = path.join('.harness', 'logs', 'traces.log');

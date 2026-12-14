@@ -111,13 +111,6 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
       { flags: '-a, --anomalies', description: '只显示异常', defaultValue: false },
     ],
     action: { module: 'status', export: 'status' },
-    mapActionArgs: (_pos, options) => [
-      {
-        projectPath: options.projectPath,
-        detail: options.detail,
-        anomalies: options.anomalies,
-      },
-    ],
   },
   {
     command: 'spec',

@@ -8,8 +8,10 @@
  * 使用真实临时目录。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from '../../../utils/yaml';

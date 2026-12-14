@@ -56,9 +56,9 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'checkConstraints',
   'checkRequiredDirs',
   'collectConstraints',
+  'collectConstraintFacts',
   'collectProposalMaterial',
   'collectUsageByConstraint',
-  'createProjectHarness',
   'disableConstraint',
   'ensureHarnessConfig',
   'estimateTokens',
@@ -69,14 +69,12 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'getConstraintsMeta',
   'getCriticalArtifacts',
   'getEffectiveConstraints',
-  'getExecutablePolicy',
   'listRetiredConstraints',
   'normalizeCheckOutcome',
   'packProposal',
   'propagateConfig',
   'pruneTraceLogs',
   'reactivateConstraint',
-  'readConstraintCatalog',
   'readProjectTracesReport',
   'readRequiredDirs',
   'renderProposalMarkdown',
@@ -99,7 +97,7 @@ describe('公共导出清单（ADR-0003）', () => {
     // @ts-expect-error 分类实现仍供 tdd-chain 内部使用，包根类型承诺已收回
     const removedType: import('../index').CommitFileClassification | undefined = undefined;
     const root = await import('../index');
-    const internal = await import('../completion-checkers');
+    const internal = await import('../completion-checkers/classify');
 
     expect(removedType).toBeUndefined();
     expect('classifyCommitFiles' in root).toBe(false);
@@ -108,7 +106,7 @@ describe('公共导出清单（ADR-0003）', () => {
 
   it('PassesGate 仅保留内部导出，CheckpointValidator 包根导出不受影响', async () => {
     const root = await import('../index');
-    const internal = await import('../core/validators');
+    const internal = await import('../core/validators/passes-gate');
 
     expect('PassesGate' in root).toBe(false);
     expect(typeof internal.PassesGate).toBe('function');
@@ -117,31 +115,17 @@ describe('公共导出清单（ADR-0003）', () => {
 
   it('#217 外部摄入接口与 barrel 导出出清，外部来源标记保留', async () => {
     const root = await import('../index');
-    const knowledge = await import('../knowledge');
     expect({
       rootSanitize: 'sanitizeExternalContent' in root,
-      barrelSanitize: 'sanitizeExternalContent' in knowledge,
       ingestExternal: 'ingestExternal' in root.KnowledgeIngest.prototype,
       marker: root.EXTERNAL_SOURCE_MARKER,
     }).toEqual({
       rootSanitize: false,
-      barrelSanitize: false,
       ingestExternal: false,
       marker: '[External Source — verify before acting]',
     });
   });
 
-  it('ADR-0044 统一事实层：ProjectHarness 与双视图经包根导出，RunFactory 刻意不进公共面', async () => {
-    const root = await import('../index');
-    expect(typeof root.createProjectHarness).toBe('function');
-    expect(typeof root.readConstraintCatalog).toBe('function');
-    expect(typeof root.getExecutablePolicy).toBe('function');
-    // RunFactory 是内部装配件（不进包根公共面、不依赖 CLI）
-    expect('createRunFactory' in root).toBe(false);
-    // 公共 Interface 仅两个执行入口
-    const harness = root.createProjectHarness({ projectPath: '/nonexistent' });
-    expect(Object.keys(harness).sort()).toEqual(['checkConstraints', 'validateCheckpoints']);
-  });
 });
 
 /**
@@ -159,7 +143,6 @@ describe('公共导出清单（ADR-0003）', () => {
 describe('包根类型面（ADR-0022 关联类型随迁）', () => {
   const BARREL_CHAIN = [
     '../types/passes-gate.ts',
-    '../core/validators/index.ts',
     '../index.ts',
   ];
 
@@ -210,9 +193,9 @@ describe('包根类型面（ADR-0022 关联类型随迁）', () => {
     const removedConfig: import('../index').PassesGateConfig | undefined = undefined;
     // @ts-expect-error 产出类型只服务私有 runTest，包根承诺已收回
     const removedTask: import('../index').TaskTestResult | undefined = undefined;
-    const internal = await import('../core/validators');
-    const liveConfig: import('../core/validators').PassesGateConfig = { allowPartialPass: true };
-    const liveTask: import('../core/validators').TaskTestResult = { passed: true, command: 'npm test' };
+    const internal = await import('../core/validators/passes-gate');
+    const liveConfig: import('../types/passes-gate').PassesGateConfig = { allowPartialPass: true };
+    const liveTask: import('../types/passes-gate').TaskTestResult = { passed: true, command: 'npm test' };
 
     expect(removedConfig).toBeUndefined();
     expect(removedTask).toBeUndefined();
@@ -244,7 +227,7 @@ describe('包根类型面（ADR-0022 关联类型随迁）', () => {
     'PipelineResult',
   ];
 
-  for (const rel of ['../bootstrap/index.ts', '../index.ts']) {
+  for (const rel of ['../bootstrap/bootstrap.ts', '../index.ts']) {
     it(`${rel} 不再提及 ADR-0027 已删的管线面符号（保留面 bootstrapHarness* 不受影响）`, () => {
       const source = fs.readFileSync(path.join(__dirname, rel), 'utf-8');
       expect(ADR0027_DELETED_SYMBOLS.filter((name) => source.includes(name))).toEqual([]);

@@ -17,7 +17,7 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 
 import { check, listLaws } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import type { HarnessState, StateIO } from '../../state-io';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
 import { buildRecord, digestCommand, sanitizeCommand } from '../../../core/verification/evidence';

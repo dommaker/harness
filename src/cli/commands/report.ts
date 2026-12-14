@@ -6,9 +6,9 @@
 
 import chalk from 'chalk';
 import * as fs from 'fs/promises';
-import { createRunFactory } from '../../core/run-facts/run-factory';
+import { createRun } from '../../core/run-facts/run';
 import { runConstraintChecks } from '../../core/run-facts/constraint-run';
-import { createTraceRecorder } from '../../bootstrap';
+import { createTraceRecorder } from '../../bootstrap/bootstrap';
 import {
   formatCommandPlan,
   planCommandsFromConstraints,
@@ -82,18 +82,17 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
 
   const projectPath = options.projectPath || process.cwd();
   // 统一装配（ADR-0044）：merged config / command policy / trace 与 check 命令同一
-  // RunFactory 链路；checker 的 trace 记录器锚根接线（#139：落点跟 --project-path 走）
-  const factory = createRunFactory({
+  // createRun 链路；checker 的 trace 记录器锚根接线（#139：落点跟 --project-path 走）
+  const run = createRun({
     projectPath,
     readOnly: options.readOnly,
     source: 'cli',
     traceRecorder: createTraceRecorder(projectPath),
   });
-  const run = factory.startRun({});
   const merged = run.merged;
 
   // 生效集口径与 check 命令同一入口（ADR-0033：应用层约束进 report 面的前提；
-  // ADR-0044：统一 RunFactory 装配，不再各命令自算）
+  // ADR-0044：统一 createRun 装配，不再各命令自算）
   const context: ConstraintContext = {
     operation: 'file_modification',
     projectPath,
@@ -112,7 +111,7 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
   }
 
   // 收集模式（架构评审候选1）：不抛、全量收集，error 级违规如实进报告。
-  // 统一事实层执行（ADR-0044）：与 check 命令同一 RunFactory 装配链。
+  // 统一事实层执行（ADR-0044）：与 check 命令同一 createRun 装配链。
   const { result, report: factReport } = await runConstraintChecks(run, { context, mode: 'collect' });
 
   const allResults = [...result.errors, ...result.warnings];

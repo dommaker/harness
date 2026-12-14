@@ -44,11 +44,12 @@ describe('原子写（ADR-0043）', () => {
     fs.mkdirSync(path.join(dir, 'shaped.44-abc123.tmp')); // 同名目录：不删
     fs.writeFileSync(path.join(dir, 'real.md'), 'x', 'utf-8');
 
-    expect(cleanStaleTempFiles(dir)).toBe(2);
+    cleanStaleTempFiles(dir);
+    expect(fs.existsSync(path.join(dir, 'index.json.42-deadbe.tmp'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'entry.md.43-abc123.tmp'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'editor-buffer.tmp'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'shaped.44-abc123.tmp'))).toBe(true);
     expect(fs.existsSync(path.join(dir, 'real.md'))).toBe(true);
-    expect(cleanStaleTempFiles(dir)).toBe(0);
   });
 
   it('store 写完即净：save/saveAll 后目录无锁/journal/tmp，index 与条目可读', () => {

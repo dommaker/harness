@@ -14,7 +14,7 @@ import * as path from 'path';
 import * as yaml from '../../../utils/yaml';
 import { getHarnessPackageVersion } from '../../../utils/package-version';
 import { ensureHarnessConfig } from '../init/ensure-config';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture, writeProjectConfig } from '../../../test-setup/project-fixture';
 
 const PKG_VERSION = getHarnessPackageVersion();

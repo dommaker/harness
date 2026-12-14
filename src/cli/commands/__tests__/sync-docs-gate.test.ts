@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execFileSync } from 'child_process';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 import { syncDocs } from '../sync-docs';
 
 function git(dir: string, args: string[]): string {

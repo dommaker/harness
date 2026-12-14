@@ -58,27 +58,25 @@ describe('跨进程写锁（ADR-0043）', () => {
 
   it('获得锁：owner 落盘（pid+token），release 删除锁文件', () => {
     const handle = acquireWriteLock(dir);
-    expect(handle.waitMs).toBeLessThan(50); // 立即获得（无竞争者），只容忍调度噪声
-    expect(handle.staleRecovered).toBe(false);
     expect(fs.existsSync(writeLockPath(dir))).toBe(true);
 
     const owner = readLockOwner(dir)!;
     expect(owner.pid).toBe(process.pid);
-    expect(owner.token).toBe(handle.owner.token);
+    expect(owner.token).toEqual(expect.any(String));
     expect(owner.createdAt).toBeTruthy();
 
     handle.release();
     expect(fs.existsSync(writeLockPath(dir))).toBe(false);
   });
 
-  it('持有者已死（pid ESRCH）→ 立即回收，不看 mtime 新旧，staleRecovered=true', () => {
+  it('持有者已死（pid ESRCH）→ 立即回收，不看 mtime 新旧', () => {
     const corpse = deadPid();
     // mtime 就在刚才（崩溃现场），但 pid 已死 → 照样安全回收
     writeForeignLock(foreignOwner(corpse, 'dead-owner', new Date().toISOString()));
 
     const handle = acquireWriteLock(dir, { timeoutMs: 5_000 });
-    expect(handle.staleRecovered).toBe(true);
-    expect(readLockOwner(dir)!.token).toBe(handle.owner.token);
+    expect(readLockOwner(dir)).toMatchObject({ pid: process.pid });
+    expect(readLockOwner(dir)!.token).not.toBe('dead-owner');
     handle.release();
     expect(fs.existsSync(writeLockPath(dir))).toBe(false);
   });

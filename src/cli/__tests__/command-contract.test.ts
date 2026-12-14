@@ -10,14 +10,8 @@ import { Writable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  captureIO,
-  lastJsonOutput,
-  log,
-  logError,
-  processIO,
-  type CommandIO,
-  type CommandResult,
-} from '../command-contract';
+  log, logError, processIO, type CommandIO, type CommandResult,
+} from '../command-contract';import { captureIO, lastJsonOutput } from '../../test-setup/capture-io';
 
 /** 同步收集写入 chunk 的最小可写流（console.Console 与 CommandIO 共用同一 sink） */
 class Sink extends Writable {

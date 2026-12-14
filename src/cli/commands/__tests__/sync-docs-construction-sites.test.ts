@@ -11,7 +11,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { captureIO, type CapturingIO, type CommandResult } from '../../command-contract';
+import {
+  type CommandResult,
+} from '../../command-contract';import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { syncDocs } from '../sync-docs';
 
 jest.mock('chalk', () => ({

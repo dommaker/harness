@@ -13,7 +13,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import { report } from '../report';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 // 与 three-state-consistency.test.ts 相同的表格正本形状

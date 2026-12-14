@@ -5,7 +5,7 @@
  * 这一层被 `read()` 的兼容签名吞掉：跨仓消费端点拿到部分结果却零提示。
  * 本套件钉住收口后的形状——
  * - 新报告入口 `readReport()` / `analyzeRecentReport()` 把计数带到消费面
- * - 旧入口 `read()` / `getStats()` 的签名与返回类型逐条不变（编译期断言）
+ * - 旧入口 `read()` 的签名与返回类型逐条不变（编译期断言）
  * - 跨层对账：module 计数 == collector 报告入口计数 == analyzer 报告入口计数
  * - 时间窗只过滤合法行（坏行无 timestamp 可归窗），计数始终是文件级口径
  */
@@ -90,11 +90,6 @@ describe('TraceCollector.readReport / TraceAnalyzer.analyzeRecentReport（harnes
       expect(collector.read({ constraintId: 'alpha' })).toHaveLength(2);
     });
 
-    it('getStats().totalLines 保持原始行数口径（合法 + 坏行），与改动前一致', () => {
-      const root = fixtureWith(lines, 'skiplines-stats');
-
-      expect(collectorFor(root).getStats().totalLines).toBe(lines.length);
-    });
   });
 
   it('无损坏时报告入口计数为 0（零噪声前提）', () => {
@@ -137,15 +132,7 @@ describe('TraceCollector.readReport / TraceAnalyzer.analyzeRecentReport（harnes
 
       // 旧入口：返回类型逐条不变
       const traces: ExecutionTrace[] = collector.read();
-      const stats: {
-        fileExists: boolean;
-        fileSize: number;
-        totalLines: number;
-        oldestTrace?: number;
-        newestTrace?: number;
-      } = collector.getStats();
       expect(traces).toHaveLength(1);
-      expect(stats.totalLines).toBe(2);
 
       // 新入口：就地返回形状（不另立第二份计数概念，也不经包根导出的类型）
       const collectorReport: { traces: ExecutionTrace[]; skippedLines: number } = collector.readReport();

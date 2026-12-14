@@ -2,7 +2,7 @@
  * trace v2 落盘形状测试（ADR-0046）
  *
  * 覆盖：
- * - 新 trace 行带 schemaVersion=2、runId/source（RunFactory 元数据盖章）与
+ * - 新 trace 行带 schemaVersion=2、runId/source（createRun 元数据盖章）与
  *   五轴 execution/finding/reasonCode；旧字段（result/skipReason）保留兼容；
  * - checker 崩溃（故障组）旧字段记 'skip' 带故障详情（ADR-0044 口径），
  *   v2 字段 execution='failed'；

@@ -96,27 +96,7 @@ describe('index.json v2 持久格式（ADR-0043）', () => {
     expect(store.getSnapshot('2020-01-01')!.map(e => e.id)).toEqual(['GEN-SNAP']);
   });
 
-  it('detectDrift：索引在册但文件缺失 + 磁盘有条目但索引未收录，两边都报', () => {
-    store.save(makeEntry({ id: 'GEN-TRACKED' }));
-    store.save(makeEntry({ id: 'GEN-LOST' }));
-
-    // 手改现场：GEN-LOST 文件被外部删掉但索引未动；外部直写一个新文件未进索引
-    fs.unlinkSync(path.join(dir, 'decision-GEN-LOST.md'));
-    fs.writeFileSync(
-      path.join(dir, 'decision-GEN-ORPHAN.md'),
-      `---\nid: GEN-ORPHAN\ntype: decision\ntitle: Orphan\nmaturity: draft\nlayer: project\n` +
-      `created: 2026-12-01T00:00:00.000Z\nlastReferenced: ''\ncontributors: []\nprojects: []\n` +
-      `tags: []\napplicablePhases: []\nsourceReferences: []\nreferencedBy: []\nexecutionResults: []\n` +
-      `consumptionMode: reference\norigin: agent\n---\n\norphan body\n`,
-      'utf-8',
-    );
-
-    const drift = new FileKnowledgeStore({ baseDir: dir }).detectDrift();
-    expect(drift.indexedIdsMissingFiles).toEqual(['GEN-LOST']);
-    expect(drift.untrackedEntryFiles).toEqual(['decision-GEN-ORPHAN.md']);
-  });
-
-  it('rebuildIndex 修复漂移：按磁盘重建、generation 前进、计数进 stats', () => {
+  it('rebuildIndex 修复漂移：按磁盘重建、generation 前进', () => {
     store.save(makeEntry({ id: 'GEN-KEEP' }));
     store.save(makeEntry({ id: 'GEN-DROP' }));
     fs.unlinkSync(path.join(dir, 'decision-GEN-DROP.md')); // 外部删文件不留名
@@ -130,8 +110,6 @@ describe('index.json v2 持久格式（ADR-0043）', () => {
     const after = readDoc();
     expect(after.entries.map(e => e.id)).toEqual(['GEN-KEEP']);
     expect(after.generation).toBe((before ?? 0) + 1);
-    expect(fresh.getWriteStats().rebuilds).toBe(1);
-    expect(fresh.detectDrift()).toEqual({ indexedIdsMissingFiles: [], untrackedEntryFiles: [] });
   });
 
   it('rebuildIndex 从损坏 index 现场重建：正本损坏先 fail-fast，但 rebuild 不读索引内容也能工作', () => {

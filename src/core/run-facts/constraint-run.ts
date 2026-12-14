@@ -1,5 +1,5 @@
 /**
- * 约束执行跑（ADR-0044：CLI check/report 与 ProjectHarness 的统一执行体）
+ * CLI check/report 与包根快捷函数共用的约束执行体。
  *
  * 同一 RunContext 上执行约束检查，同时产出两种消费面：
  * - result：旧形状 ConstraintCheckResult（CLI 输出/退出码映射的既有消费面，语义不变）；
@@ -13,7 +13,7 @@
 
 import type { ConstraintCheckResult, ConstraintContext } from '../../types/constraint';
 import type { RunFactReport } from '../../types/run-facts';
-import type { RunContext } from './run-factory';
+import type { RunContext } from './run';
 import { buildRunFactReport, constraintResultToFact } from './facts';
 
 export interface ConstraintRunRequest {
@@ -44,11 +44,10 @@ export async function runConstraintChecks(
     ...request.context,
     projectPath: request.context.projectPath ?? run.projectPath,
   };
-  const checker = run.makeChecker();
   const result =
     request.mode === 'collect'
-      ? await checker.collectConstraints(context, run.merged, run.evidence, run.runEnv)
-      : await checker.checkConstraints(context, run.merged, run.evidence, run.runEnv);
+      ? await run.checker.collectConstraints(context, run.merged, run.evidence, run.runEnv)
+      : await run.checker.checkConstraints(context, run.merged, run.evidence, run.runEnv);
 
   const items = [...result.errors, ...result.warnings].map(constraintResultToFact);
   return {

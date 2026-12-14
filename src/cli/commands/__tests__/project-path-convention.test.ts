@@ -81,14 +81,6 @@ const ENTRY_FALLBACK_SHAPE = /\|\|\s*process\.cwd\(\)/;
 
 /** 兜底形状之外的 CLI cwd 站点：逐个裁决过，理由与站点原文一起冻结 */
 const CLI_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: string }> = {
-  'src/cli/commands/command.ts': {
-    lines: ['const decision = await gate.evaluate({ projectPath: process.cwd(), command: cmd });'],
-    reason:
-      '统一门禁接口的 GateContext 要求项目根，而 CommandGate 只做命令串的正则判定、零文件读写；' +
-      '本命令定义表里没有 -p/--project-path（只有 --level/--list/--json），' +
-      '取真实 cwd 仅为满足上下文形状，不存在「给了 -p 却被 IO 绕回 cwd」的半失效路径。' +
-      '架构评审候选1 步骤 2：六个门禁的判定统一穿过 evaluate()。',
-  },
   'src/cli/commands/release.ts': {
     lines: ['const pkgPath = process.cwd();'],
     reason:
@@ -146,20 +138,15 @@ const DOWNSTREAM_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: strin
     lines: ['projectPath: context.projectPath || process.cwd(),'],
     reason:
       '包根快捷函数的根兜底（Phase 2 收口后原 checker.ts 第三处站点随函数整体搬入本文件）：' +
-      '库层公开 API 的可选根参数缺省值，与 RunFactory 同形；CLI 与 ProjectHarness 调用方均显式传根',
+      '库层公开 API 的可选根参数缺省值，与 createRun 同形；CLI 调用方显式传根',
   },
-  'src/core/run-facts/run-factory.ts': {
-    lines: ['const baseProjectPath = options.projectPath || process.cwd();'],
-    reason:
-      'RunFactory（ADR-0044 统一装配）的 options.projectPath 缺省兜底——库层公开 API 的可选根参数' +
-      '缺省值，与 createRunEnv/resolveRunEnv 同形；CLI 与 ProjectHarness 调用方均显式传根，不存在 -p 半失效路径',
+  'src/core/run-facts/run.ts': {
+    lines: ['const projectPath = options.projectPath || process.cwd();'],
+    reason: '库层运行入口的可选项目根缺省值；CLI 调用方显式传根',
   },
   'src/bootstrap/bootstrap.ts': {
-    lines: [
-      'const resolvedPath = projectPath || process.cwd();',
-      'const resolvedPath = projectPath || process.cwd();',
-    ],
-    reason: 'bootstrapHarness 的可选 projectPath 兜底（组合根入口，2 处）',
+    lines: ['const resolvedPath = projectPath || process.cwd();'],
+    reason: 'bootstrap 两个公开入口共用的唯一 projectPath 兜底',
   },
 };
 

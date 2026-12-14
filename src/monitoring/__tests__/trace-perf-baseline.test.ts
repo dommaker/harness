@@ -33,12 +33,9 @@ describe('trace 写入延迟基线', () => {
         });
       }
       const wallMs = Date.now() - started;
-      const stats = collector.getWriteStats();
 
-      expect(stats.writes).toBe(N);
-      expect(stats.avgMs).toBeLessThan(5);
-      // 墙钟与累计口径同量级（写入占比的合理性自检，不用作精准断言）
-      expect(stats.totalMs).toBeLessThanOrEqual(wallMs);
+      expect(collector.readReport().traces).toHaveLength(N);
+      expect(wallMs / N).toBeLessThan(5);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -90,10 +87,10 @@ describe('trace 体积基线（bytes/day 观测面的口径自证）', () => {
         reasonCode: 'ChangedFilesNotWired', runId: 'run-x', source: 'cli',
         operation: 'code_implementation', changedFilesCount: 3,
       });
-      const stats = collector.getStats();
+      const stats = fs.statSync(path.join(dir, '.harness', 'logs', 'traces.log'));
       // 带全字段的单条约 300-500B：1 万次检查/天 ≈ 3-5MB/天量级
-      expect(stats.fileSize).toBeGreaterThan(100);
-      expect(stats.fileSize).toBeLessThan(2000);
+      expect(stats.size).toBeGreaterThan(100);
+      expect(stats.size).toBeLessThan(2000);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

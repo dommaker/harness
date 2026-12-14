@@ -62,7 +62,7 @@ export function walkFiles(root: string, options: FileWalkOptions = {}): string[]
 export const DEFAULT_SKIP_DIRS = ['node_modules', '__tests__', 'dist'];
 
 /**
- * 遍历 root 并返回匹配 glob 的相对路径集（正斜杠口径，matchGlob 同口径）
+ * 遍历 root 并返回匹配 glob 的相对路径集（正斜杠口径）
  *
  * 「遍历 → 相对化 → glob 匹配」的公共形状正本（harness#208：file-exists 与
  * spec validator 各写一遍收敛至此）。glob 支持 `**`/`*`/`?`（glob-match 口径）；

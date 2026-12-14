@@ -15,7 +15,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { specBaselineCheck } from '../spec-baseline-check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 
 type ReadCall = { file: string; via: 'readFileSync' | 'open' | 'readdir' | 'exists' };
 

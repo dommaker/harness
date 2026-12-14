@@ -1,9 +1,7 @@
 /**
  * 命令黑名单规则表（纯数据，SEC-006）
  *
- * 自 `command.ts` 拆出（重构班次 3 Phase 4：数据与判定本体分文件）；
- * 判定本体（match/judge/三投影）在 `command.ts`，消费方进口经 command.ts
- * re-export 保持不变。
+ * 判定本体（match/judge）在 `command.ts`；判定与 CLI 清单展示都直引本文件。
  */
 
 import type { CommandBlacklistRule } from './types';

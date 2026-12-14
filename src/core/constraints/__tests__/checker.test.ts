@@ -13,7 +13,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 
 describe('ConstraintChecker', () => {
-  const checker = ConstraintChecker.getInstance();
+  const checker = new ConstraintChecker();
   let tempDir: string;
 
   beforeAll(() => {

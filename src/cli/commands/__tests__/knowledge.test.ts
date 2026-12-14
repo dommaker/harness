@@ -5,8 +5,8 @@
 import { knowledgeAudit } from '../knowledge/audit';
 import { knowledgeStats } from '../knowledge/stats';
 import { knowledgeHealth } from '../knowledge/health';
-import { knowledgeSearch } from '../knowledge/search';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { knowledgeSearchCommand } from '../knowledge/search';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import type { AuditReport } from '../../../knowledge/audit-dimensions';
 
 // Mock chalk
@@ -328,11 +328,11 @@ describe('knowledgeHealth CLI', () => {
 });
 
 /**
- * knowledgeSearch 回归测试 — harness#63
+ * knowledgeSearchCommand 回归测试 — harness#63
  * bug：先按 token budget 截断再文本匹配，新条目（lastReferenced 为空、排序队尾）
  * 在语料超过 budget 时永远进不了匹配阶段。
  */
-describe('knowledgeSearch CLI (harness#63)', () => {
+describe('knowledgeSearchCommand CLI (harness#63)', () => {
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
@@ -396,7 +396,7 @@ describe('knowledgeSearch CLI (harness#63)', () => {
   });
 
   async function searchJson(query: string, limit: number): Promise<any> {
-    await knowledgeSearch(query, { projectPath: tmpProject, json: true, limit }, io);
+    await knowledgeSearchCommand([query], { projectPath: tmpProject, json: true, limit: String(limit) }, io);
     const output = io.outText();
     return JSON.parse(output);
   }

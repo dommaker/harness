@@ -7,9 +7,8 @@
  */
 
 import { describe, it, expect } from '@jest/globals';
-import { constraintResultToFact, checkpointResultsToFacts, buildRunFactReport } from '../facts';
+import { constraintResultToFact, buildRunFactReport } from '../facts';
 import type { ConstraintResult } from '../../../types/constraint';
-import type { Checkpoint, CheckpointResult } from '../../../types/checkpoint';
 import type { CheckFact } from '../../../types/run-facts';
 
 function resultOf(patch: Partial<ConstraintResult>): ConstraintResult {
@@ -23,9 +22,11 @@ function resultOf(patch: Partial<ConstraintResult>): ConstraintResult {
 }
 
 describe('constraintResultToFact — 分类映射', () => {
-  it('查实违规：completed + fail + severity（error 级 → required）', () => {
+  it('查实违规：completed + fail + severity（error 级 → required）+ 人读 message', () => {
     expect(
-      constraintResultToFact(resultOf({ satisfied: false, severity: 'error', evidence: ['a.ts:1'] }))
+      constraintResultToFact(
+        resultOf({ satisfied: false, severity: 'error', evidence: ['a.ts:1'], message: '改动前须有验证证据' })
+      )
     ).toEqual({
       ruleId: 'c1',
       required: true,
@@ -33,6 +34,7 @@ describe('constraintResultToFact — 分类映射', () => {
       finding: 'fail',
       severity: 'error',
       evidence: ['a.ts:1'],
+      message: '改动前须有验证证据',
     });
   });
 
@@ -53,9 +55,16 @@ describe('constraintResultToFact — 分类映射', () => {
     expect(fact.finding).toBe('fail');
   });
 
-  it('约定未采用（ConventionAbsent / 旧形状无原因码）：completed + not_applicable', () => {
+  it('约定未采用（ConventionAbsent / 旧形状无原因码）：completed + not_applicable + 人读 message', () => {
     expect(
-      constraintResultToFact(resultOf({ skipped: true, skipReason: '未采用', reasonCode: 'ConventionAbsent' }))
+      constraintResultToFact(
+        resultOf({
+          skipped: true,
+          skipReason: '未采用',
+          reasonCode: 'ConventionAbsent',
+          message: '约束 c1 跳过评估（未采用）',
+        })
+      )
     ).toEqual({
       ruleId: 'c1',
       required: true,
@@ -63,6 +72,7 @@ describe('constraintResultToFact — 分类映射', () => {
       finding: 'not_applicable',
       reasonCode: 'ConventionAbsent',
       evidence: [],
+      message: '约束 c1 跳过评估（未采用）',
     });
     // 旧路径裸 'skip' 无原因码 → 归 ConventionAbsent（行为兼容）
     expect(constraintResultToFact(resultOf({ skipped: true })).finding).toBe('not_applicable');
@@ -88,68 +98,31 @@ describe('constraintResultToFact — 分类映射', () => {
     });
   });
 
-  it('工具/配置故障：execution=failed + 故障原因码 + error 证据，与对象违规分开', () => {
+  it('工具/配置故障：execution=failed + 故障原因码 + error 证据 + 人读 message，与对象违规分开', () => {
     for (const reasonCode of ['CheckerException', 'ConfigInvalid', 'CheckerUnregistered'] as const) {
+      const message = `约束 c1 检查器故障（${reasonCode}）：boom`;
       const fact = constraintResultToFact(
-        resultOf({ satisfied: false, reasonCode, error: 'boom' })
+        resultOf({ satisfied: false, reasonCode, error: 'boom', message })
       );
-      expect(fact).toMatchObject({ execution: 'failed', reasonCode, evidence: ['boom'] });
+      expect(fact).toMatchObject({ execution: 'failed', reasonCode, evidence: ['boom'], message });
       expect(fact.finding).toBeUndefined();
       expect(fact.severity).toBeUndefined();
     }
   });
-});
 
-describe('checkpointResultsToFacts', () => {
-  const checkpoint: Checkpoint = {
-    id: 'cp1',
-    checks: [
-      { id: 'c-pass', type: 'file_exists', config: { path: 'a.txt' } },
-      { id: 'c-fail', type: 'file_exists', config: { path: 'b.txt' } },
-      { id: 'c-skip', type: 'command_success', config: { command: 'npm test' } },
-      { id: 'c-optional', type: 'file_exists', config: { path: 'c.txt' }, required: false },
-    ],
-  };
-  const checkpointResult: CheckpointResult = {
-    checkpointId: 'cp1',
-    passed: false,
-    checks: [
-      { checkId: 'c-pass', passed: true },
-      { checkId: 'c-fail', passed: false, message: '文件缺失' },
-      { checkId: 'c-skip', passed: false, skipped: true, skipReason: '--read-only' },
-      { checkId: 'c-optional', passed: false, message: '可选项缺失' },
-    ],
-    validatedAt: new Date(0),
-  };
-
-  it('逐项映射：pass/fail/not_run + required 取自检查点定义', () => {
-    const facts = checkpointResultsToFacts([checkpoint], [checkpointResult]);
-    expect(facts).toEqual([
-      { ruleId: 'cp1/c-pass', required: true, execution: 'completed', finding: 'pass', evidence: [] },
-      {
-        ruleId: 'cp1/c-fail',
-        required: true,
-        execution: 'completed',
-        finding: 'fail',
-        severity: 'error',
-        evidence: ['文件缺失'],
-      },
-      {
-        ruleId: 'cp1/c-skip',
-        required: true,
-        execution: 'not_run',
-        reasonCode: 'ReadOnlyPolicy',
-        evidence: ['--read-only'],
-      },
-      {
-        ruleId: 'cp1/c-optional',
-        required: false,
-        execution: 'completed',
-        finding: 'fail',
-        severity: 'warning',
-        evidence: ['可选项缺失'],
-      },
-    ]);
+  it('message 仅在非空时透传：fail/skip/fault 透传，未提供或空串不制造字段', () => {
+    const message = '人读详情';
+    const cases: Array<Partial<ConstraintResult>> = [
+      { satisfied: false },
+      { skipped: true, skipReason: '未采用', reasonCode: 'ConventionAbsent' },
+      { satisfied: false, reasonCode: 'CheckerException', error: 'boom' },
+    ];
+    for (const patch of cases) {
+      expect(constraintResultToFact(resultOf({ ...patch, message }))).toHaveProperty('message', message);
+      for (const absent of [{}, { message: undefined }, { message: '' }]) {
+        expect(constraintResultToFact(resultOf({ ...patch, ...absent }))).not.toHaveProperty('message');
+      }
+    }
   });
 });
 

@@ -3,7 +3,7 @@
  */
 
 import { specValidate, listSpecTypes } from '../spec';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { SpecValidator } from '../spec/validator';
 import type { BatchSpecValidationResult, SpecValidationResult } from '../../../types/spec';
 

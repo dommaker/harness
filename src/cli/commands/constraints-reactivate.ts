@@ -39,14 +39,7 @@ export interface ConstraintsReactivateOptions {
   yes?: boolean;
 }
 
-/**
- * CLI 侧 wired 包装的 options：core 执行 options + 知识沉淀写口的输出 IO
- * （io 只被写口接线消费，不是 core 的签名——core ReactivateExecuteOptions 无此字段）
- */
-export interface ReactivateCliOptions extends ReactivateExecuteOptions {
-  /** 知识沉淀写口的输出 IO（缺省 processIO） */
-  io?: CommandIO;
-}
+export type ReactivateCliOptions = ReactivateExecuteOptions;
 
 /**
  * CLI 侧 wired 包装：core reactivateConstraint + 知识沉淀写口接线
@@ -108,7 +101,7 @@ export async function constraintsReactivate(
     return { kind: 'usage-error', reason: `直达复活 ${id} 缺少显式 --yes 人确认，未做任何变更` };
   }
 
-  const result = reactivateConstraint(projectRoot, id, { reason: options.reason, io });
+  const result = reactivateConstraint(projectRoot, id, { reason: options.reason });
   // 反激励信号采集（ADR-0046）：复活成功落盘治理事件（disable 率的分母信号）；
   // 旁路观测失败不影响命令结果
   if (result.status === 'reactivated') {

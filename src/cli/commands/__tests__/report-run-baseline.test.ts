@@ -8,7 +8,7 @@
  */
 
 import { report } from '../report';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 jest.mock('chalk', () => ({

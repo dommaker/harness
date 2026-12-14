@@ -114,8 +114,7 @@ export class PassesGate {
         };
       }
 
-      const result = await this.runTest(workDir, testCommand);
-      const duration = Date.now() - startTime;
+      const result = await this.runTest(workDir, testCommand);const duration = Date.now() - startTime;
 
       // 解析测试数量
       const output = result.output || '';
@@ -156,19 +155,8 @@ export class PassesGate {
    * 自己的观察；判过才写结构化成功记录（test-*.json），判负只写失败诊断
    * （failed/failed-*.log）——失败输出不再与成功证据同形（P0 修复）。
    */
-  private async runTest(workDir: string, command?: string): Promise<TaskTestResult> {
-    const testCommand = command || this.config.testCommand || await detectTestCommand(workDir);
+  private async runTest(workDir: string, testCommand: string): Promise<TaskTestResult> {
     const timestamp = new Date();
-
-    // 探测失败 fail-closed：与 runTests 的「未检测到测试命令」分支同形状
-    if (!testCommand) {
-      return {
-        passed: false,
-        command: '',
-        output: '未检测到测试命令',
-        timestamp,
-      };
-    }
 
     const run = await runAndRecord({
       command: testCommand,

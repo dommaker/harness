@@ -3,7 +3,7 @@
  */
 
 import { report } from '../report';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
 import * as nodeFs from 'fs';
 import * as os from 'os';

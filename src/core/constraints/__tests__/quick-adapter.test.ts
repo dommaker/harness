@@ -1,9 +1,7 @@
 /**
  * 包根快捷函数兼容 Adapter 测试（2026-12-12 架构评估 Phase 2「收口真实实现分叉」）
  *
- * 快捷函数内部改经 RunFactory 装配（与 ProjectHarness 同一工厂）后，钉住：
- * - 同一输入下快捷函数（旧形状 ConstraintCheckResult）与 ProjectHarness
- *   （五轴 RunFactReport）核心事实一致（ruleId/severity/finding）；
+ * 快捷函数经 createRun 装配后，钉住：
  * - customConfig 仍生效（含 null 旧语义 = 回落项目 merged config）；
  * - onTrace 仍逐条执行中回调（collect 全量、block 抛错前已完成的不丢）；
  * - block 模式 throw ConstraintViolationError 契约不变；collect 模式不抛。
@@ -13,12 +11,10 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
-import { checkConstraints, collectConstraints } from '../quick';
-import { createProjectHarness } from '../../run-facts/project-harness';
+import { checkConstraints, collectConstraints, collectConstraintFacts } from '../quick';
 import { CONSTRAINTS } from '../definitions';
 import { ConstraintViolationError } from '../../../types/constraint';
 import type { ConstraintContext, ConstraintResult } from '../../../types/constraint';
-import type { CheckFact, RunFactReport } from '../../../types/run-facts';
 import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -52,55 +48,173 @@ afterAll(() => {
   fs.rmSync(cleanDir, { recursive: true, force: true });
 });
 
-function factIndex(report: RunFactReport): Map<string, CheckFact> {
-  return new Map(report.items.map(item => [item.ruleId, item]));
-}
+describe('collectConstraintFacts 公共事实入口', () => {
+  const completionOnly = {
+    customConfig: {
+      constraints: { no_completion_without_verification: CONSTRAINTS.no_completion_without_verification },
+      disabled: [],
+    },
+  };
 
-/** 旧形状结果与五轴事实对撞：ruleId 集合一致 + severity/finding 逐条同口径 */
-async function expectConsistentWithHarness(context: ConstraintContext) {
-  const result = await collectConstraints(context);
-  const report = await createProjectHarness({
-    projectPath: context.projectPath || process.cwd(),
-  }).checkConstraints({ context, mode: 'collect' });
+  async function expectFactsMatchLegacy(context: ConstraintContext) {
+    const result = await collectConstraints(context, completionOnly);
+    const report = await collectConstraintFacts(context, completionOnly);
+    const legacyItems = [...result.errors, ...result.warnings];
 
-  const resultIds = [...result.errors, ...result.warnings].map((r: ConstraintResult) => r.id).sort();
-  const factIds = report.items.map(item => item.ruleId).sort();
-  expect(resultIds).toEqual(factIds);
-
-  const facts = factIndex(report);
-  for (const r of [...result.errors, ...result.warnings]) {
-    const fact = facts.get(r.id)!;
-    // severity 轴：error 级 = required
-    expect(fact.required).toBe(r.severity === 'error');
-    // finding 轴：非 skipped 的结果必须 pass/fail 与 satisfied 同口径
-    if (!r.skipped) {
-      expect(fact.finding).toBe(r.satisfied ? 'pass' : 'fail');
+    expect(report.items).toHaveLength(legacyItems.length);
+    for (const item of legacyItems) {
+      const fact = report.items.find(candidate => candidate.ruleId === item.id);
+      expect(fact).toEqual({
+        ruleId: item.id,
+        required: item.severity === 'error',
+        execution: 'completed',
+        finding: item.satisfied ? 'pass' : 'fail',
+        ...(item.satisfied ? {} : { severity: item.severity }),
+        ...(item.message ? { message: item.message } : {}),
+        evidence: item.evidence ?? [],
+      });
     }
+    return { result, report };
   }
-  return result;
-}
 
-describe('快捷函数 × ProjectHarness 同输入事实一致（Phase 2 收口验收）', () => {
-  it('干净上下文：ruleId/severity/finding 逐条一致', async () => {
-    const result = await expectConsistentWithHarness(CLEAN);
-    expect(result.passed).toBe(true);
-  });
+  it('正常 pass/fail 与旧 collect 结果逐项同源（含 message）', async () => {
+    const clean = await expectFactsMatchLegacy(CLEAN);
+    expect(clean.result.passed).toBe(true);
+    expect(clean.report.items[0].finding).toBe('pass');
+    expect(clean.report.items[0]).not.toHaveProperty('message');
 
-  it('违规上下文：ruleId/severity/finding 逐条一致', async () => {
-    const result = await expectConsistentWithHarness(VIOLATING);
-    expect(result.passed).toBe(false);
-  });
-
-  it('report 的 source 为 library（快捷函数入口缺省来源）', async () => {
-    const report = await createProjectHarness({ projectPath: cleanDir }).checkConstraints({
-      context: CLEAN,
-      mode: 'collect',
+    const violating = await expectFactsMatchLegacy(VIOLATING);
+    expect(violating.result.passed).toBe(false);
+    expect(violating.report.items[0]).toMatchObject({
+      finding: 'fail',
+      severity: 'error',
+      message: violating.result.errors[0].message,
     });
-    expect(report.source).toBe('library');
+    expect(violating.report.items[0].message).toBeTruthy();
+    expect(violating.report.evaluationComplete).toBe(true);
+  });
+
+  it('ConventionAbsent → completed + not_applicable，人读 message 保留', async () => {
+    const report = await collectConstraintFacts(
+      { ...CLEAN, operation: 'file_modification' },
+      { customConfig: { constraints: { docs_freshness: CONSTRAINTS.docs_freshness }, disabled: [] } }
+    );
+    const fact = report.items.find(item => item.ruleId === 'docs_freshness')!;
+    expect(fact).toMatchObject({
+      required: false,
+      execution: 'completed',
+      finding: 'not_applicable',
+      reasonCode: 'ConventionAbsent',
+    });
+    expect(fact.message).toContain('docs_freshness');
+    expect(fact.message).toContain('跳过评估');
+    expect(report.executionSuccessful).toBe(true);
+    expect(report.evaluationComplete).toBe(true);
+  });
+
+  it('app customConfig + 未注册 checker：execution=failed、CheckerUnregistered、无 finding fail，人读 message 保留', async () => {
+    const report = await collectConstraintFacts(
+      { operation: 'manual', projectPath: cleanDir, changedFiles: [] },
+      {
+        customConfig: {
+          constraints: {
+            app_unregistered: {
+              id: 'app_unregistered',
+              source: 'app',
+              channel: 'gate',
+              checker: 'ghost-template',
+              rule: '引用未注册模板',
+              message: '不应静默通过',
+              severity: 'error',
+              enforcement: 'register-checker',
+            },
+          },
+          disabled: [],
+        },
+      }
+    );
+    expect(report.executionSuccessful).toBe(false);
+    expect(report.evaluationComplete).toBe(false);
+    expect(report.items.some(item => item.finding === 'fail')).toBe(false);
+    const fact = report.items.find(item => item.ruleId === 'app_unregistered')!;
+    expect(fact).toMatchObject({
+      required: true,
+      execution: 'failed',
+      reasonCode: 'CheckerUnregistered',
+    });
+    expect(fact.finding).toBeUndefined();
+    expect(fact.severity).toBeUndefined();
+    expect(fact.evidence).toHaveLength(1);
+    expect(fact.message).toBe(
+      `约束 app_unregistered 检查器故障（CheckerUnregistered）：${fact.evidence[0]}`
+    );
+    expect(fact.message).toContain('ghost-template');
+  });
+
+  it('source 缺省 library，可由 Adapter 指定；核心不返回放行字段', async () => {
+    const empty = await collectConstraintFacts({ ...CLEAN, operation: 'design_request' });
+    expect(empty).toMatchObject({ schemaVersion: 2, source: 'library', items: [], evaluationComplete: true });
+    expect(empty).not.toHaveProperty('allowed');
+    expect(empty).not.toHaveProperty('canProceed');
+
+    const http = await collectConstraintFacts(CLEAN, { ...completionOnly, source: 'http' });
+    expect(http.source).toBe('http');
+  });
+
+  it('required unknown 在公共入口保持 evaluationComplete=false', async () => {
+    const report = await collectConstraintFacts({ ...CLEAN, changedFiles: undefined }, completionOnly);
+    expect(report.items[0]).toMatchObject({
+      ruleId: 'no_completion_without_verification',
+      required: true,
+      execution: 'completed',
+      finding: 'unknown',
+      reasonCode: 'ChangedFilesNotWired',
+    });
+    expect(report.executionSuccessful).toBe(true);
+    expect(report.evaluationComplete).toBe(false);
+  });
+
+  it('customConfig、null 回落与 onTrace 沿用旧快捷入口语义', async () => {
+    const empty = await collectConstraintFacts(VIOLATING, {
+      customConfig: { constraints: {}, disabled: [] },
+    });
+    expect(empty.items).toEqual([]);
+
+    const withNull = await collectConstraintFacts(CLEAN, { customConfig: null });
+    const withDefault = await collectConstraintFacts(CLEAN);
+    const ids = (items: Array<{ ruleId: string }>) => items.map(item => item.ruleId).sort();
+    expect(ids(withNull.items)).toEqual(ids(withDefault.items));
+
+    const traced: ConstraintResult[] = [];
+    const report = await collectConstraintFacts(CLEAN, {
+      ...completionOnly,
+      onTrace: result => traced.push(result),
+    });
+    expect(traced.map(result => result.id)).toEqual(report.items.map(item => item.ruleId));
+  });
+
+  it('缺省加载项目 merged config', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-facts-merged-'));
+    try {
+      fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, '.harness', 'config.yml'),
+        'constraints:\n  no_completion_without_verification:\n    enabled: false\n'
+      );
+      const report = await collectConstraintFacts({
+        operation: 'code_implementation',
+        projectPath: dir,
+        changedFiles: [],
+      });
+      expect(report.items.some(item => item.ruleId === 'no_completion_without_verification')).toBe(false);
+      expect(report.evaluationComplete).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
-describe('customConfig 兼容（Phase 2：经 RunFactory 装配仍生效）', () => {
+describe('customConfig 兼容（Phase 2：经 createRun 装配仍生效）', () => {
   it('显式 customConfig 覆盖生效集：空约束集 = 零检查全过', async () => {
     const result = await collectConstraints(VIOLATING, {
       customConfig: { constraints: {}, disabled: [] },

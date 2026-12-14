@@ -14,8 +14,8 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { pass, fail, fromError } from './types';
 import { isRecord } from '../utils/guards';
-import type { GateResult, ContractGateContext, ContractGateConfig, Gate, GateDecision } from './types';
-import { decisionFromResult } from './decision';
+import * as yaml from '../utils/yaml';
+import type { GateResult, ContractGateContext, ContractGateConfig } from './types';
 
 /** 契约格式验证结果 */
 interface ContractValidation {
@@ -35,7 +35,7 @@ export interface BreakingChange {
 /**
  * 契约门禁
  */
-export class ContractGate implements Gate {
+export class ContractGate {
   readonly id = 'contract';
   private config: Required<ContractGateConfig>;
 
@@ -45,13 +45,6 @@ export class ContractGate implements Gate {
       allowBreakingChanges: config.allowBreakingChanges ?? false,
       contractPath: config.contractPath ?? 'openapi.yaml',
     };
-  }
-
-  /**
-   * 统一门禁接口（G1）：执行细节私有，决策三态由 check() 报告推导
-   */
-  async evaluate(context: ContractGateContext): Promise<GateDecision> {
-    return decisionFromResult(await this.check(context));
   }
 
   /**
@@ -111,104 +104,32 @@ export class ContractGate implements Gate {
     }
   }
 
-  /**
-   * 验证契约格式：读取/解析失败直接抛出（fail-fast）。
-   */
   private async validateContract(contractPath: string): Promise<ContractValidation> {
-    const errors: string[] = [];
-    let endpoints = 0;
-    let version: string | undefined;
+    const raw: unknown = yaml.load(await fs.readFile(contractPath, 'utf-8'));
+    if (!isRecord(raw)) throw new Error(`契约文件不是对象: ${contractPath}`);
 
-    const content = await fs.readFile(contractPath, 'utf-8');
+    const version = typeof raw.openapi === 'string'
+      ? raw.openapi
+      : typeof raw.swagger === 'string' ? raw.swagger : undefined;
+    const endpoints = isRecord(raw.paths) ? Object.keys(raw.paths).length : 0;
+    const errors = [
+      ...(!version ? ['缺少 openapi/swagger 版本'] : []),
+      ...(endpoints === 0 ? ['没有定义任何端点'] : []),
+    ];
+    return { valid: errors.length === 0, errors, endpoints, version };
+  }
 
-    // 解析 YAML 或 JSON
-    if (contractPath.endsWith('.yaml') || contractPath.endsWith('.yml')) {
-      // 简化的 YAML 解析（只提取基本信息）
-      const lines = content.split('\n');
-      for (const line of lines) {
-        if (line.startsWith('openapi:') || line.startsWith('swagger:')) {
-          version = line.split(':')[1]?.trim();
-        }
-        if (line.match(/^\s*\/\w+/)) {
-          endpoints++;
-        }
-      }
-    } else {
-      const raw: unknown = JSON.parse(content);
-      if (!isRecord(raw)) {
-        throw new Error(`契约文件不是 JSON 对象: ${contractPath}`);
-      }
-      version = typeof raw.openapi === 'string'
-        ? raw.openapi
-        : typeof raw.swagger === 'string'
-          ? raw.swagger
-          : undefined;
-      if (isRecord(raw.paths)) {
-        endpoints = Object.keys(raw.paths).length;
-      }
-    }
-
-    // 基本验证
-    if (!version) {
-      errors.push('缺少 openapi/swagger 版本');
-    }
-
-    if (endpoints === 0) {
-      errors.push('没有定义任何端点');
-    }
-
-    return {
-      valid: errors.length === 0,
-      errors,
-      endpoints,
-      version,
+  private async detectBreakingChanges(oldPath: string, newPath: string): Promise<BreakingChange[]> {
+    const readEndpoints = async (file: string): Promise<string[]> => {
+      const raw: unknown = yaml.load(await fs.readFile(file, 'utf-8'));
+      if (!isRecord(raw)) throw new Error(`契约文件不是对象: ${file}`);
+      return isRecord(raw.paths) ? Object.keys(raw.paths) : [];
     };
-  }
-
-  /**
-   * 检测破坏性变更：旧/新契约读取失败直接抛出（不再吞成「零变更」假绿）。
-   */
-  private async detectBreakingChanges(
-    oldPath: string,
-    newPath: string
-  ): Promise<BreakingChange[]> {
-    const changes: BreakingChange[] = [];
-
-    const oldContent = await fs.readFile(oldPath, 'utf-8');
-    const newContent = await fs.readFile(newPath, 'utf-8');
-
-    // 提取端点列表
-    const oldEndpoints = this.extractEndpoints(oldContent);
-    const newEndpoints = this.extractEndpoints(newContent);
-
-    // 检查删除的端点
-    for (const endpoint of oldEndpoints) {
-      if (!newEndpoints.includes(endpoint)) {
-        changes.push({
-          type: 'endpoint_removed',
-          description: `端点 ${endpoint} 已删除`,
-          path: endpoint,
-        });
-      }
-    }
-
-    return changes;
-  }
-
-  /**
-   * 提取端点列表
-   */
-  private extractEndpoints(content: string): string[] {
-    const endpoints: string[] = [];
-    const lines = content.split('\n');
-
-    for (const line of lines) {
-      const match = line.match(/^\s*\/[\w/-]+:/);
-      if (match) {
-        endpoints.push(match[0].replace(':', '').trim());
-      }
-    }
-
-    return endpoints;
+    const [oldEndpoints, newEndpoints] = await Promise.all([readEndpoints(oldPath), readEndpoints(newPath)]);
+    return oldEndpoints.filter(endpoint => !newEndpoints.includes(endpoint)).map(endpoint => ({
+      type: 'endpoint_removed',
+      description: `端点 ${endpoint} 已删除`,
+      path: endpoint,
+    }));
   }
 }

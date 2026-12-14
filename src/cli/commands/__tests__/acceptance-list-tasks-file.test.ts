@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { SpecAcceptanceGate } from '../../../gates/acceptance';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { listAcceptanceCriteria } from '../acceptance';
 
 describe('acceptance list 单一解析契约（D5）', () => {

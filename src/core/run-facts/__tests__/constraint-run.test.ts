@@ -15,7 +15,7 @@ import { describe, it, expect, afterAll } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
-import { createRunFactory } from '../run-factory';
+import { createRun } from '../run';
 import { runConstraintChecks } from '../constraint-run';
 import { TEMPLATES } from '../../constraints/checkers';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
@@ -58,7 +58,7 @@ afterAll(() => {
 describe('runConstraintChecks — 新旧等价与事实面', () => {
   it('证据齐备 + 真无变更：双出口对撞（每个旧结果恰一个事实 item）', async () => {
     const root = track(evidenceProject('cr-clean'));
-    const run = createRunFactory({ projectPath: root, source: 'library' }).startRun();
+    const run = createRun({ projectPath: root, source: 'library' });
     const { result, report } = await runConstraintChecks(run, {
       context: { operation: 'code_implementation', changedFiles: [] },
       mode: 'collect',
@@ -84,7 +84,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
 
   it('假绿反证：changedFiles 未接线（error 级 required）→ passed=false、evaluationComplete=false', async () => {
     const root = track(evidenceProject('cr-unwired'));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const { result, report } = await runConstraintChecks(run, {
       // 库调用方未接线 changedFiles：no_completion 无法判定新鲜度 → ChangedFilesNotWired
       context: { operation: 'code_implementation' },
@@ -106,7 +106,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
   it('约定未采用（ConventionAbsent）不拉低 passed / evaluationComplete', async () => {
     // file_modification 域：docs_freshness（warning）无约定 → ConventionAbsent skip
     const root = track(createProjectFixture({ name: 'cr-absent' }));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const { result, report } = await runConstraintChecks(run, {
       context: { operation: 'file_modification', changedFiles: [] },
       mode: 'collect',
@@ -120,7 +120,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
 
   it('trigger 未命中不生成 item（zero_trigger 统计不被 N/A 污染）', async () => {
     const root = track(evidenceProject('cr-trigger'));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const { report } = await runConstraintChecks(run, {
       context: { operation: 'design_request', changedFiles: [] },
       mode: 'collect',
@@ -146,7 +146,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
       },
     }));
     const execute = jest.fn();
-    const run = createRunFactory({ projectPath: root, readOnly: true, execute }).startRun();
+    const run = createRun({ projectPath: root, readOnly: true, execute });
     const { result, report } = await runConstraintChecks(run, {
       context: { operation: 'manual', changedFiles: [] },
       mode: 'collect',
@@ -192,7 +192,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
       }),
     });
     try {
-      const run = createRunFactory({ projectPath: root }).startRun();
+      const run = createRun({ projectPath: root });
       const { result, report } = await runConstraintChecks(run, {
         context: { operation: 'manual', changedFiles: [] },
         mode: 'collect',
@@ -256,7 +256,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
       }),
     });
     try {
-      const run = createRunFactory({ projectPath: root }).startRun();
+      const run = createRun({ projectPath: root });
       // 反证：block 模式对故障组同样不 throw——全量跑完、事实面表达
       const { result, report } = await runConstraintChecks(run, {
         context: { operation: 'manual', changedFiles: [] },
@@ -282,7 +282,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
 
   it('block 模式：首个 error 级查实违规照旧抛 ConstraintViolationError（#119 契约不动）', async () => {
     const root = track(gitRepoWithoutEvidence('cr-block'));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     await expect(
       runConstraintChecks(run, {
         context: { operation: 'code_implementation' },
@@ -321,7 +321,7 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
       }),
     });
     try {
-      const run = createRunFactory({ projectPath: root }).startRun();
+      const run = createRun({ projectPath: root });
       const error = await runConstraintChecks(run, {
         context: { operation: 'manual', changedFiles: [] },
         mode: 'block',
@@ -338,11 +338,10 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
   it('执行中 trace 回调：block 抛错时已完成的检查回调不丢失', async () => {
     const root = track(gitRepoWithoutEvidence('cr-trace'));
     const seen: string[] = [];
-    // 记录器在工厂层注入（makeChecker 闭包接线；RunContext.traceRecorder 只读展示）
-    const run = createRunFactory({
+    const run = createRun({
       projectPath: root,
       traceRecorder: { record: (t) => seen.push(t.constraintId) },
-    }).startRun();
+    });
     await expect(
       runConstraintChecks(run, {
         context: { operation: 'code_implementation' },

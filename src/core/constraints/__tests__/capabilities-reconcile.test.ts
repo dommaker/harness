@@ -4,11 +4,8 @@
  * interface 即测试面：喂文档内容与文件清单，断言判定结果；无 fs/git fixture。
  */
 
-import {
-  reconcileCapabilities,
-  significantCodeChanges,
-  collectSourceFiles,
-} from '../capabilities-reconcile';
+import { reconcileCapabilities, significantCodeChanges } from '../capabilities-reconcile';
+import { collectSourceFiles } from '../../../test-setup/source-files';
 
 const TABLE = [
   '| 模块 | 文件 | 说明 |',

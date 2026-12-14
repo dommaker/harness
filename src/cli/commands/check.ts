@@ -10,9 +10,9 @@
 
 import chalk from 'chalk';
 import * as path from 'path';
-import { createRunFactory } from '../../core/run-facts/run-factory';
+import { createRun } from '../../core/run-facts/run';
 import { runConstraintChecks } from '../../core/run-facts/constraint-run';
-import { createTraceRecorder } from '../../bootstrap';
+import { createTraceRecorder } from '../../bootstrap/bootstrap';
 import { CONSTRAINTS } from '../../core/constraints/definitions';
 import {
   formatCommandPlan,
@@ -101,16 +101,16 @@ export async function check(
 
   try {
     const projectPath = options.projectPath || process.cwd();
-    // 一次 run 一份证据与观察面（#87 / ADR-0023）：统一经 RunFactory 装配——
+    // 一次 run 一份证据与观察面（#87 / ADR-0023）：统一经 createRun 装配——
     // merged config / GitEvidence / RunEnv / command policy / trace / runId / policyHash
-    // 与包根快捷函数、ProjectHarness 同一装配链（ADR-0044：入口装配分叉收口）
-    const factory = createRunFactory({
+    // 与包根快捷函数共用同一装配链。
+    const run = createRun({
       projectPath,
+      preset: options.preset,
       readOnly: options.readOnly,
       source: 'cli',
       traceRecorder: createTraceRecorder(projectPath),
     });
-    const run = factory.startRun({ preset: options.preset });
     // 注入缝（#87 / ADR-0023 测试替身）：调用方传了证据/观察面即替换本 run 的装配件，
     // 一次 run 内 context-builder 与 checker 层仍共用同一实例
     const evidence = options.evidence ?? run.evidence;

@@ -3,7 +3,7 @@
  */
 
 import { validate } from '../validate';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import * as fs from 'fs/promises';
 import { CheckpointValidator } from '../../../core/validators/checkpoint';
 import * as yaml from '../../../utils/yaml';

@@ -3,13 +3,13 @@
  */
 
 import { performance } from '../performance';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { decide, fakeGate, throwingGate } from './gate-decision';
 import { PerformanceGate } from '../../../gates/performance';
 
 jest.mock('../../../gates/performance', () => ({
   PerformanceGate: jest.fn().mockImplementation(() => ({
-    evaluate: jest.fn(),
+    check: jest.fn(),
   })),
 }));
 

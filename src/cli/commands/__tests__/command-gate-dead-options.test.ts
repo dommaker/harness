@@ -51,8 +51,8 @@ describe('command 门禁的 strict / customBlacklist 已删除（#135）', () =>
 
   it('配置读取面只剩 ignoreCategories（运行期行为钉）', () => {
     const gate = new CommandGate({ ignoreCategories: ['database'] });
-    expect(gate.isAllowed('DROP TABLE foo')).toBe(true);
-    expect(gate.isAllowed('git push --force')).toBe(false);
+    expect(gate.match('DROP TABLE foo')).toEqual([]);
+    expect(gate.match('git push --force').some(rule => rule.level === 'block')).toBe(true);
   });
 
   it('CLI 装配点不再引用模块级单例出口（--level 与默认分支同一实例来源）', () => {

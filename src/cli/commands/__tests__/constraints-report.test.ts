@@ -7,8 +7,10 @@
  * 使用真实临时目录（getEffectiveConstraints/ProjectConfigLoader 读真实 fs）。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import * as path from 'path';
 import type { ExecutionTrace } from '../../../types/trace';
 import {

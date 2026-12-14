@@ -4,7 +4,7 @@
  * 反例（§5.5）：前一条约束的命令生成了文件，后一条 file-exists 检查该产物——
  * 若整个 run 共用同一份未失效的文件清单/内容缓存，后一条会读到旧快照而误判。
  *
- * 本套件经统一装配链（RunFactory → runConstraintChecks）真跑：
+ * 本套件经统一装配链（createRun → runConstraintChecks）真跑：
  * - 前序 exec 命令**创建**文件 → 后续 file-exists（glob，走快照清单）必须命中；
  * - 前序 exec 命令**修改**文件 → 后续 regex-scan（scope=content，走快照内容缓存）
  *   必须读到新追加的标记；
@@ -18,7 +18,7 @@
 import { describe, it, expect, afterAll } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createRunFactory } from '../run-factory';
+import { createRun } from '../run';
 import { runConstraintChecks } from '../constraint-run';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
@@ -92,7 +92,7 @@ describe('副作用后读到新数据（观察代际端到端）', () => {
         'docs/note.md': 'plain note\n',
       },
     }));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const { report } = await runConstraintChecks(run, {
       context: { operation: 'manual', projectPath: root, changedFiles: ['docs/note.md'] },
       mode: 'collect',
@@ -138,7 +138,7 @@ describe('副作用后读到新数据（观察代际端到端）', () => {
       },
     }));
     const execute = jest.fn();
-    const run = createRunFactory({ projectPath: root, readOnly: true, execute }).startRun();
+    const run = createRun({ projectPath: root, readOnly: true, execute });
     const { report } = await runConstraintChecks(run, {
       context: { operation: 'manual', projectPath: root, changedFiles: [] },
       mode: 'collect',

@@ -60,8 +60,8 @@ export interface CompletionCheckersConfig {
     tddChain?: boolean;
     phaseFormat?: boolean;
   };
-  /** 测试文件 glob，缺省 DEFAULT_TEST_GLOBS */
+  /** 测试文件 glob */
   testGlobs?: string[];
-  /** 非代码文件 glob，缺省 DEFAULT_NONCODE_GLOBS */
+  /** 非代码文件 glob */
   noncodeGlobs?: string[];
 }

@@ -252,7 +252,7 @@ describe('KnowledgeQuery', () => {
       }
     });
 
-    it('同日重复 query（clearCache 后）去重：零写入、回调不重复触发', () => {
+    it('同日跨查询实例重复 query 去重：零写入、回调不重复触发', () => {
       store.save(makeEntry());
       const lifecycle = new KnowledgeLifecycle(store);
       const events: string[] = [];
@@ -262,7 +262,7 @@ describe('KnowledgeQuery', () => {
       query.query(budget());
       expect(events).toEqual(['DEC-001']);
 
-      query.clearCache(); // 绕过缓存命中，让引用记账真实再跑一次
+      query = new KnowledgeQuery(store, lifecycle);
       const { restore, assertNoRealBatch } = spyWritePath();
       try {
         const result = query.query(budget());
@@ -427,62 +427,6 @@ describe('KnowledgeQuery', () => {
         estimateTokens('y'.repeat(1000)) + estimateTokens('B') +
         estimateTokens('x'.repeat(60)) + estimateTokens('A'),
       );
-    });
-  });
-
-  describe('estimateTokens', () => {
-    it('should estimate CJK characters at ~2 tokens', () => {
-      const tokens = query.estimateTokens('你好世界'); // 4 CJK chars
-      expect(tokens).toBe(8);
-    });
-
-    it('should estimate ASCII characters at ~0.25 tokens', () => {
-      const tokens = query.estimateTokens('hello'); // 5 ASCII chars
-      expect(tokens).toBe(2); // ceil(1.25)
-    });
-
-    it('should handle mixed content', () => {
-      const tokens = query.estimateTokens('hello你好');
-      // 5 ASCII * 0.25 = 1.25, 2 CJK * 2 = 4, total = 5.25, ceil = 6
-      expect(tokens).toBe(6);
-    });
-  });
-
-  describe('clearCache', () => {
-    it('should clear the cache', () => {
-      store.save(makeEntry());
-
-      const budget: QueryBudget = {
-        phase: 'test',
-        maxTokens: 10000,
-        maxEntries: 10,
-        focusTypes: ['decision'],
-      };
-
-      query.query(budget);
-      query.clearCache();
-
-      const result = query.query(budget);
-      expect(result.fromCache).toBe(false);
-    });
-  });
-
-  describe('formatForPrompt', () => {
-    it('should add External Source prefix for external origin', () => {
-      const { KnowledgeQuery: KQ } = require('../query');
-      const entry = makeEntry({ origin: 'external', title: 'GitHub Doc', content: 'Architecture' });
-      const result = KQ.formatForPrompt(entry);
-      expect(result).toContain('[External Source');
-      expect(result).toContain('GitHub Doc');
-      expect(result).toContain('Architecture');
-    });
-
-    it('should not add prefix for agent origin', () => {
-      const { KnowledgeQuery: KQ } = require('../query');
-      const entry = makeEntry({ origin: 'agent', title: 'Internal', content: 'Details' });
-      const result = KQ.formatForPrompt(entry);
-      expect(result).not.toContain('[External Source');
-      expect(result).toBe('Internal: Details');
     });
   });
 

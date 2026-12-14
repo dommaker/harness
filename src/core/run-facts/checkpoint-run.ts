@@ -2,9 +2,8 @@
  * 检查点验证跑（ADR-0044）
  *
  * 复用现有 CheckpointValidator（ADR-0036 分工不动：检查点引擎不并入约束执行循环），
- * 统一三件事：默认 `.harness/checkpoints.yml` 加载（fail-fast 口径不变：缺失 = 合法空、
- * 损坏 = 抛错）、命令执行策略经 RunContext 注入（read-only 零副作用）、
- * 结果映射为五轴事实报告。
+ * 默认加载 `.harness/checkpoints.yml`（缺失 = 合法空、损坏 = 抛错），
+ * 命令执行策略经 RunContext 注入，read-only 零副作用。
  */
 
 import * as fs from 'fs/promises';
@@ -12,9 +11,7 @@ import * as path from 'path';
 import * as yaml from '../../utils/yaml';
 import { CheckpointValidator, assertCheckpointShape } from '../validators/checkpoint';
 import type { Checkpoint, CheckpointContext, CheckpointResult } from '../../types/checkpoint';
-import type { RunFactReport } from '../../types/run-facts';
-import type { RunContext } from './run-factory';
-import { buildRunFactReport, checkpointResultsToFacts } from './facts';
+import type { RunContext } from './run';
 
 /** 检查点默认文件（项目根相对路径；cli scaffold-templates 的 DEFAULT_CHECKPOINT_FILE 同源 re-export） */
 export const DEFAULT_CHECKPOINTS_FILE = '.harness/checkpoints.yml';
@@ -27,7 +24,7 @@ export const DEFAULT_CHECKPOINTS_FILE = '.harness/checkpoints.yml';
  * 逐条按 type 校验 config 必填字段（assertCheckpointShape 指名字段，不 as 强转蒙混）。
  *
  * onMissing：ENOENT 时的回调（CLI 打印「未找到检查点文件」提示用；
- * ProjectHarness 路径不需要——空检查点 = 空报告是合法结果）。
+ * 库调用不需要回调——空检查点是合法结果。
  */
 export async function loadCheckpointsFile(
   filePath: string,
@@ -67,8 +64,6 @@ export interface CheckpointRunOutput {
   checkpoints: Checkpoint[];
   /** 旧形状验证结果（CLI validate 输出/退出码映射的消费面） */
   results: CheckpointResult[];
-  /** 五轴事实报告（新消费面） */
-  report: RunFactReport;
 }
 
 /**
@@ -95,15 +90,5 @@ export async function runCheckpointValidation(
     results.push(await validator.validate(checkpoint, context));
   }
 
-  const items = checkpointResultsToFacts(checkpoints, results);
-  return {
-    checkpoints,
-    results,
-    report: buildRunFactReport({
-      runId: run.runId,
-      source: run.source,
-      policyHash: run.policyHash,
-      items,
-    }),
-  };
+  return { checkpoints, results };
 }

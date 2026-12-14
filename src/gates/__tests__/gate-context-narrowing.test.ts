@@ -3,9 +3,8 @@
  *
  * 共享上下文只留 projectPath/taskId/runEnv；六种门禁的专属输入字段
  * （prNumber / securityScanCommand / performanceThresholds /
- *   oldContractPath / newContractPath / command / tasksPath）
- * 只出现在各门禁自己的输入类型（XxxGateContext）里，统一 evaluate → GateDecision
- * 协议不变。
+ *   oldContractPath / newContractPath / tasksPath）
+ * 只出现在各门禁自己的输入类型（XxxGateContext）里；CommandGate 直接收命令字符串。
  *
  * 红绿分界：旧实现下 GateContext 仍带全部专属字段——本文件的 @ts-expect-error
  * 编译期钉全部变 unused（ts-jest 编译红），且各 XxxGateContext 符号不存在
@@ -21,7 +20,6 @@ import type {
   SecurityGateContext,
   PerformanceGateContext,
   ContractGateContext,
-  CommandGateContext,
   AcceptanceGateContext,
 } from '../types';
 import { CommandGate } from '../command';
@@ -60,9 +58,8 @@ describe('GateContext 收窄（P1.4）', () => {
     const security: SecurityGateContext = { projectPath: '/p', securityScanCommand: 'yarn audit --json' };
     const performance: PerformanceGateContext = { projectPath: '/p', performanceThresholds: { minCoverage: 80 } };
     const contract: ContractGateContext = { projectPath: '/p', oldContractPath: 'a.yaml', newContractPath: 'b.yaml' };
-    const command: CommandGateContext = { projectPath: '/p', command: 'ls' };
     const acceptance: AcceptanceGateContext = { projectPath: '/p', taskId: 'T', tasksPath: 'tasks.yml' };
-    expect([review, security, performance, contract, command, acceptance]).toHaveLength(6);
+    expect([review, security, performance, contract, acceptance]).toHaveLength(5);
   });
 
   it('gates/types.ts：GateContext 接口体不再出现门禁专属字段，各字段归位到专属输入类型', () => {
@@ -83,7 +80,6 @@ describe('GateContext 收窄（P1.4）', () => {
     expect(source).toMatch(/export interface SecurityGateContext extends GateContext \{[^}]*securityScanCommand\?/);
     expect(source).toMatch(/export interface PerformanceGateContext extends GateContext \{[^}]*performanceThresholds\?/);
     expect(source).toMatch(/export interface ContractGateContext extends GateContext \{[^}]*oldContractPath\?[^}]*newContractPath\?/);
-    expect(source).toMatch(/export interface CommandGateContext extends GateContext \{[^}]*command: string/);
     expect(source).toMatch(/export interface AcceptanceGateContext extends GateContext \{[^}]*tasksPath\?/);
   });
 });
@@ -96,33 +92,30 @@ describe('配置仍走各门禁输入/构造器（P1.4 行为钉）', () => {
     );
   });
 
-  it('CommandGate：构造器 ignoreCategories 经 evaluate 生效（无 IO 纯判定）', async () => {
-    const blocked = await new CommandGate().evaluate({ projectPath: '/p', command: 'git push --force' });
-    expect(blocked.status).toBe('deny');
+  it('CommandGate：构造器 ignoreCategories 经真实检查入口生效（无 IO 纯判定）', async () => {
+    const blocked = await new CommandGate().check('git push --force');
+    expect(blocked.passed).toBe(false);
 
-    const ignored = await new CommandGate({ ignoreCategories: ['git'] }).evaluate({
-      projectPath: '/p',
-      command: 'git push --force',
-    });
-    expect(ignored.status).toBe('abstain');
+    const ignored = await new CommandGate({ ignoreCategories: ['git'] }).check('git push --force');
+    expect(ignored.passed).toBe(true);
   });
 
-  it('SecurityGate：构造器 scanCommand 在输入未提供时经 evaluate 生效', async () => {
-    const decision = await new SecurityGate({ scanCommand: 'pnpm audit --json' }).evaluate({
+  it('SecurityGate：构造器 scanCommand 在输入未提供时经真实检查入口生效', async () => {
+    const decision = await new SecurityGate({ scanCommand: 'pnpm audit --json' }).scan({
       projectPath: '/p',
     });
 
     expect(mockExecAsync.mock.calls.map((c) => String(c[0]))).toEqual(['pnpm audit --json']);
-    expect(decision.status).toBe('abstain');
+    expect(decision.passed).toBe(true);
   });
 
   it('SecurityGate：输入字段 securityScanCommand 优先于构造器 scanCommand', async () => {
-    const decision = await new SecurityGate({ scanCommand: 'pnpm audit --json' }).evaluate({
+    const decision = await new SecurityGate({ scanCommand: 'pnpm audit --json' }).scan({
       projectPath: '/p',
       securityScanCommand: 'yarn audit --json',
     });
 
     expect(mockExecAsync.mock.calls.map((c) => String(c[0]))).toEqual(['yarn audit --json']);
-    expect(decision.status).toBe('abstain');
+    expect(decision.passed).toBe(true);
   });
 });

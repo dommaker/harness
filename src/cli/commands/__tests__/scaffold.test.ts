@@ -11,10 +11,12 @@
  *    目标路径、三态文案与冲突片段。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as path from 'path';
 import * as yaml from '../../../utils/yaml';
 import chalk from 'chalk';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import {
   GITHUB_ACTIONS_SNIPPET,
   GITLAB_CI_SNIPPET,

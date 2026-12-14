@@ -15,7 +15,7 @@ import { describe, it, expect } from '@jest/globals';
 import { contextDocSync } from '../context-doc-sync';
 import { docsFreshness } from '../docs-freshness';
 import { buildCheckEnv, normalizeCheckOutcome, type CheckOutcome } from '../types';
-import { collectSourceFiles } from '../../capabilities-reconcile';
+import { collectSourceFiles } from '../../../../test-setup/source-files';
 import { createProjectFixture } from '../../../../test-setup/project-fixture';
 import type { ConstraintContext } from '../../../../types/constraint';
 

@@ -153,29 +153,12 @@ export { checkConstraint } from './core/constraints/checker';
 export {
   checkConstraints,
   collectConstraints,
+  collectConstraintFacts,
 } from './core/constraints/quick';
-export type { CheckConstraintsOptions } from './core/constraints/quick';
-
-// ========================================
-// 统一事实层（ADR-0044：一个 ProjectHarness Module、两个窄执行入口）
-// 核心只产出五轴事实（execution/finding/severity + ReasonCode），
-// 不返回 allowed/canProceed——政策决定由消费方 Adapter 按事实计算。
-// RunFactory 是内部装配件，刻意不经包根导出（不进公共面、不依赖 CLI）。
-// ========================================
-export {
-  createProjectHarness,
-  readConstraintCatalog,
-  getExecutablePolicy,
-} from './core/run-facts';
 export type {
-  ProjectHarness,
-  ProjectHarnessOptions,
-  CheckConstraintsRequest,
-  ValidateCheckpointsRequest,
-  ConstraintCatalog,
-  ConstraintCatalogEntry,
-  ExecutablePolicy,
-} from './core/run-facts';
+  CheckConstraintsOptions,
+  CollectConstraintFactsOptions,
+} from './core/constraints/quick';
 export type {
   CheckFact,
   RunFactReport,
@@ -220,7 +203,7 @@ export type {
 } from './types/checkpoint';
 export {
   CheckpointValidator,
-} from './core/validators';
+} from './core/validators/checkpoint';
 
 // ========================================
 // 结构化验证证据（真实执行 + 成功记录 / 失败诊断分离）
@@ -255,68 +238,58 @@ export type {
   TraceCollectorConfig,
   TraceAnalyzerConfig,
 } from './types/trace';
-export {
-  TraceCollector,
-  TraceAnalyzer,
-  pruneTraceLogs,
-} from './monitoring';
+export { TraceCollector, pruneTraceLogs } from './monitoring/traces';
+export { TraceAnalyzer } from './monitoring/trace-analyzer';
 
 // ========================================
 // 失败处理（错误分类 + 记录 + 违规处理策略）
 // ========================================
+export { DEFAULT_FAILURE_LOG_FILE } from './types/failure';
 export {
   ErrorType,
   FailureLevel,
-  DEFAULT_FAILURE_LOG_FILE,
   DEFAULT_CLASSIFICATION_RULES,
   DEFAULT_LEVEL_MAPPING,
-  ErrorClassifier,
-  FailureRecorder,
-} from './failure';
+} from './failure/error-types';
 export type {
   FailureRecord,
   ErrorClassificationRule,
   ClassificationResult,
-  ErrorClassifierConfig,
-  FailureRecorderConfig,
-} from './failure';
+} from './failure/error-types';
+export { ErrorClassifier, type ErrorClassifierConfig } from './failure/classifier';
+export { FailureRecorder, type FailureRecorderConfig } from './failure/recorder';
 
 // ========================================
 // 上下文管理（会话管理）
 // ========================================
-export {
-  SessionManager,
-} from './context';
+export { SessionManager } from './context/session-manager';
 export type {
   SessionCheckpoint,
   SessionEvent,
   SessionEventType,
   SessionHandle,
-} from './context';
+} from './context/types';
 
 // ========================================
 // 知识引擎（Knowledge 基建）
 // ========================================
-export {
-  FileKnowledgeStore,
-  KnowledgeQuery,
-  KnowledgeLifecycle,
-  KnowledgeIngest,
-  ColdStartImporter,
-  KnowledgeAudit,
-  DEFAULT_DECAY_CONFIG,
-  estimateTokens,
-} from './knowledge';
+export { FileKnowledgeStore } from './knowledge/store';
+export { KnowledgeQuery } from './knowledge/query';
+export { KnowledgeLifecycle } from './knowledge/lifecycle';
+export { KnowledgeIngest } from './knowledge/ingest';
+export { ColdStartImporter } from './knowledge/cold-start';
+export { KnowledgeAudit } from './knowledge/audit';
+export { DEFAULT_DECAY_CONFIG } from './knowledge/types';
+export { estimateTokens } from './knowledge/token-estimate';
 /**
  * 外部来源条目的 prompt 标记标准（harness#161 retrieval marking 的唯一正本，
  * 定义在 `knowledge/query.ts`）。知识注入编排已归下游编排消费方（定位文档裁决），
  * 本标记作为标准/家具保留公开导出：消费方自行格式化注入内容时以此常量对齐标记，
  * 不得另存字面量。
  */
-export { EXTERNAL_SOURCE_MARKER } from './knowledge';
+export { EXTERNAL_SOURCE_MARKER } from './knowledge/query';
 export type {
   KnowledgeEntry,
-  KnowledgeStore,
   KnowledgeSubsystem,
   KnowledgeOrigin,
   MaturityLevel,
@@ -329,29 +302,23 @@ export type {
   ExecutionResult,
   IndexEntry,
   StorageLayer,
-  ConsumptionEvent,
   ConsumptionMode,
   IngestOptions,
-  IngestValidationIssue,
-  AuditRuleName,
-  AuditAction,
-  AuditIssue,
-  AuditReport,
-  AuditOptions,
-} from './knowledge';
+} from './knowledge/types';
+export type { KnowledgeStore } from './knowledge/store';
+export type { ConsumptionEvent } from './knowledge/lifecycle';
+export type { IngestValidationIssue } from './knowledge/ingest';
+export type { AuditRuleName, AuditAction, AuditIssue } from './knowledge/audit-rules';
+export type { AuditOptions } from './knowledge/audit-scoring';
+export type { AuditReport } from './knowledge/audit-dimensions';
 
 // ========================================
 // Completion Checkers
 // 提交集收尾软观测两纯判定函数：tdd-chain / phase-format。
 // 纯函数直接 export，不进 ConstraintCheck 闭环注册表。
 // ========================================
-export {
-  verifyTddChain,
-  TESTED_BY_RE,
-  TESTS_NONE_RE,
-  verifyPhaseFormat,
-  PHASE_SUBJECT_RE,
-} from './completion-checkers';
+export { verifyTddChain, TESTED_BY_RE, TESTS_NONE_RE } from './completion-checkers/tdd-chain';
+export { verifyPhaseFormat, PHASE_SUBJECT_RE } from './completion-checkers/phase-format';
 export type {
   CheckerVerdict,
   CommitVerdict,
@@ -359,15 +326,15 @@ export type {
   CompletionCheckersConfig,
   PhaseFormatResult,
   TddChainResult,
-} from './completion-checkers';
+} from './completion-checkers/types';
 
 // ========================================
 // 发布物完整性自检（#75 N4 收编：harness 自己最知道自己发了什么）
 // 清单 = 包声明面（package.json main/exports/bin）推导 + 运行时 extras 随源码维护；
 // 下游消费方发布流的 dist 校验改调本能力，不再硬编码 harness dist 内部清单。
 // ========================================
-export { getCriticalArtifacts, verifyReleaseArtifacts } from './release';
-export type { ArtifactIntegrityResult } from './release';
+export { getCriticalArtifacts, verifyReleaseArtifacts } from './release/integrity';
+export type { ArtifactIntegrityResult } from './release/integrity';
 
 // ========================================
 // Harness 运行环境引导（bootstrap 单面；hooks 管线面已随 ADR-0027 删除）
@@ -375,22 +342,16 @@ export type { ArtifactIntegrityResult } from './release';
 export {
   bootstrapHarness,
   bootstrapHarnessSync,
-} from './bootstrap';
+} from './bootstrap/bootstrap';
 export type {
   HarnessBootstrap,
-} from './bootstrap';
+} from './bootstrap/bootstrap';
 
 // ========================================
 // Agent 生命周期
 // ========================================
-export {
-  AgentLifecycle,
-} from './agents';
-export type {
-  AgentConfig,
-  AgentState,
-  AgentStatus,
-} from './agents';
+export { AgentLifecycle } from './agents/lifecycle';
+export type { AgentConfig, AgentState, AgentStatus } from './agents/types';
 
 // ========================================
 // 项目配置类型（config.yml 形状；Loader 属内部 seam 不公开）

@@ -54,11 +54,11 @@ describe('SecurityGate 缺省扫描命令（#138 断链）', () => {
       expect(result.passed).toBe(true);
     });
 
-    it('evaluate() 缺省路径 → abstain 判定，不再报错（harness security 复现路径）', async () => {
-      const decision = await new SecurityGate().evaluate({ projectPath });
+    it('缺省扫描路径 → 通过，不再报错（harness security 复现路径）', async () => {
+      const result = await new SecurityGate().scan({ projectPath });
 
       expect(issued()).toEqual([DETECTED]);
-      expect(decision.status).toBe('abstain');
+      expect(result.passed).toBe(true);
     });
 
     it('context.securityScanCommand 优先级最高，不触达探测', async () => {

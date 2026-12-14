@@ -10,7 +10,7 @@ import { describe, it, expect, afterAll } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
-import { createRunFactory } from '../run-factory';
+import { createRun } from '../run';
 import {
   runCheckpointValidation,
   loadCheckpointsFile,
@@ -72,21 +72,18 @@ describe('loadCheckpointsFile', () => {
 });
 
 describe('runCheckpointValidation', () => {
-  it('默认加载 .harness/checkpoints.yml：通过项产出 pass 事实', async () => {
+  it('默认加载 .harness/checkpoints.yml 并验证通过', async () => {
     const root = track(createProjectFixture({
       name: 'cpr-default',
       files: { [DEFAULT_CHECKPOINTS_FILE]: CP_YML, 'README.md': '# demo\n' },
     }));
-    const run = createRunFactory({ projectPath: root }).startRun();
-    const { checkpoints, results, report } = await runCheckpointValidation(run);
-
+    const { checkpoints, results } = await runCheckpointValidation(createRun({ projectPath: root }));
     expect(checkpoints).toHaveLength(1);
-    expect(results[0].passed).toBe(true);
-    expect(report.items).toEqual([
-      { ruleId: 'cp-1/c-1', required: true, execution: 'completed', finding: 'pass', evidence: [] },
-    ]);
-    expect(report.evaluationComplete).toBe(true);
-    expect(report.executionSuccessful).toBe(true);
+    expect(results[0]).toMatchObject({
+      checkpointId: 'cp-1',
+      passed: true,
+      checks: [{ checkId: 'c-1', passed: true }],
+    });
   });
 
   it('显式 checkpoints 传入：跳过文件加载', async () => {
@@ -94,27 +91,20 @@ describe('runCheckpointValidation', () => {
     const explicit: Checkpoint[] = [
       { id: 'cp-x', checks: [{ id: 'c-x', type: 'file_exists', config: { path: 'nope.txt' } }] },
     ];
-    const run = createRunFactory({ projectPath: root }).startRun();
-    const { report } = await runCheckpointValidation(run, { checkpoints: explicit });
-
-    expect(report.items).toEqual([
-      {
-        ruleId: 'cp-x/c-x',
-        required: true,
-        execution: 'completed',
-        finding: 'fail',
-        severity: 'error',
-        evidence: expect.arrayContaining([expect.stringContaining('nope.txt')]),
-      },
-    ]);
-    expect(report.evaluationComplete).toBe(true); // 已知 fail 不影响完整性
+    const { results } = await runCheckpointValidation(createRun({ projectPath: root }), { checkpoints: explicit });
+    expect(results[0].passed).toBe(false);
+    expect(results[0].checks[0]).toMatchObject({
+      checkId: 'c-x',
+      passed: false,
+      message: expect.stringContaining('nope.txt'),
+    });
   });
 
-  it('read-only：声明命令零执行，检查项 not_run 且 evaluationComplete=false', async () => {
+  it('read-only：声明命令零执行，检查项明确跳过', async () => {
     const root = track(createProjectFixture({ name: 'cpr-ro' }));
     const execute = jest.fn();
-    const run = createRunFactory({ projectPath: root, readOnly: true, execute }).startRun();
-    const { results, report } = await runCheckpointValidation(run, {
+    const run = createRun({ projectPath: root, readOnly: true, execute });
+    const { results } = await runCheckpointValidation(run, {
       checkpoints: [
         {
           id: 'cp-ro',
@@ -122,12 +112,9 @@ describe('runCheckpointValidation', () => {
         },
       ],
     });
-
     expect(execute).not.toHaveBeenCalled();
     expect(results[0].skipped).toBe(true);
-    const fact = report.items.find(i => i.ruleId === 'cp-ro/c-ro')!;
-    expect(fact).toMatchObject({ execution: 'not_run', reasonCode: 'ReadOnlyPolicy' });
-    expect(report.evaluationComplete).toBe(false);
+    expect(results[0].checks[0]).toMatchObject({ checkId: 'c-ro', skipped: true });
   });
 
   it('普通模式：checkpoint 命令族经策略执行缝（注入替身被真实调用，不再各自 spawn）', async () => {
@@ -135,7 +122,7 @@ describe('runCheckpointValidation', () => {
     const execute = jest.fn().mockResolvedValue({
       code: 0, signal: null, timedOut: false, stdout: 'hi', stderr: '', truncated: false,
     });
-    const run = createRunFactory({ projectPath: root, execute }).startRun();
+    const run = createRun({ projectPath: root, execute });
     const { results } = await runCheckpointValidation(run, {
       checkpoints: [
         {
@@ -150,7 +137,7 @@ describe('runCheckpointValidation', () => {
 
   it('read-only 跳过原因措辞来自统一策略（commandPolicy.skipReason 唯一措辞来源）', async () => {
     const root = track(createProjectFixture({ name: 'cpr-rowskip' }));
-    const run = createRunFactory({ projectPath: root, readOnly: true }).startRun();
+    const run = createRun({ projectPath: root, readOnly: true });
     const { results } = await runCheckpointValidation(run, {
       checkpoints: [
         {
@@ -169,18 +156,17 @@ describe('runCheckpointValidation', () => {
       name: 'cpr-file',
       files: { 'custom/cps.yml': CP_YML, 'README.md': '# demo\n' },
     }));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const { checkpoints } = await runCheckpointValidation(run, { file: path.join(root, 'custom', 'cps.yml') });
     expect(checkpoints).toHaveLength(1);
   });
 
-  it('command_output 非零退出：普通 fail 事实（completed + fail），不误标工具故障', async () => {
+  it('command_output 非零退出是普通失败，不误标工具故障', async () => {
     const root = track(createProjectFixture({ name: 'cpr-fail' }));
     const execute = jest.fn().mockResolvedValue({
       code: 1, signal: null, timedOut: false, stdout: '', stderr: 'boom', truncated: false,
     });
-    const run = createRunFactory({ projectPath: root, execute }).startRun();
-    const { results, report } = await runCheckpointValidation(run, {
+    const { results } = await runCheckpointValidation(createRun({ projectPath: root, execute }), {
       checkpoints: [
         {
           id: 'cp-fail',
@@ -190,22 +176,18 @@ describe('runCheckpointValidation', () => {
     });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(results[0].passed).toBe(false);
-    const fact = report.items[0];
-    // 对象检查失败：completed + fail（severity 按 required 推导），不是工具故障
-    expect(fact).toMatchObject({ execution: 'completed', finding: 'fail', severity: 'error' });
-    expect(fact.evidence.join('\n')).toContain('npm test');
-    expect(report.executionSuccessful).toBe(true); // 普通失败不拉低执行成功轴
-    expect(report.evaluationComplete).toBe(true); // 已知 fail 不影响评估完整性
+    expect(results[0].checks[0].passed).toBe(false);
+    expect(results[0].checks[0].toolFailed).toBeFalsy();
+    expect(results[0].checks[0].message).toContain('npm test');
   });
 
-  it('命令 spawn 启动失败：工具故障事实（execution=failed），与普通 fail 分开', async () => {
+  it('命令 spawn 启动失败保留工具故障诊断', async () => {
     const root = track(createProjectFixture({ name: 'cpr-spawnfail' }));
     const execute = jest.fn().mockResolvedValue({
       code: null, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false,
       spawnError: 'shell 不可用',
     });
-    const run = createRunFactory({ projectPath: root, execute }).startRun();
-    const { results, report } = await runCheckpointValidation(run, {
+    const { results } = await runCheckpointValidation(createRun({ projectPath: root, execute }), {
       checkpoints: [
         {
           id: 'cp-spawn',
@@ -214,22 +196,19 @@ describe('runCheckpointValidation', () => {
       ],
     });
     expect(results[0].passed).toBe(false);
-    const fact = report.items[0];
-    expect(fact.execution).toBe('failed');
-    expect(fact.reasonCode).toBe('CommandSpawnFailed');
-    expect(fact.finding).toBeUndefined(); // failed 时 finding 必须缺省
-    expect(fact.evidence.join('\n')).toContain('shell 不可用');
-    expect(report.executionSuccessful).toBe(false); // 工具故障拉低执行成功轴
-    expect(report.evaluationComplete).toBe(false); // required 项 failed 不自动放行
+    expect(results[0].checks[0]).toMatchObject({
+      toolFailed: true,
+      reasonCode: 'CommandSpawnFailed',
+      error: expect.stringContaining('shell 不可用'),
+    });
   });
 
-  it('命令超时：工具故障事实（reasonCode=CommandTimedOut）', async () => {
+  it('命令超时保留工具故障原因', async () => {
     const root = track(createProjectFixture({ name: 'cpr-timeout' }));
     const execute = jest.fn().mockResolvedValue({
       code: null, signal: 'SIGKILL', timedOut: true, stdout: '', stderr: '', truncated: false,
     });
-    const run = createRunFactory({ projectPath: root, execute }).startRun();
-    const { report } = await runCheckpointValidation(run, {
+    const { results } = await runCheckpointValidation(createRun({ projectPath: root, execute }), {
       checkpoints: [
         {
           id: 'cp-to',
@@ -237,16 +216,15 @@ describe('runCheckpointValidation', () => {
         },
       ],
     });
-    expect(report.items[0]).toMatchObject({
-      execution: 'failed',
+    expect(results[0].checks[0]).toMatchObject({
+      toolFailed: true,
       reasonCode: 'CommandTimedOut',
     });
-    expect(report.executionSuccessful).toBe(false);
   });
 
   it('checkpoint 内副作用可见：前序命令创建文件后，后续 file_exists/file_contains 读到新内容', async () => {
     const root = track(createProjectFixture({ name: 'cpr-side-effect' }));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const marker = path.join(root, 'gen.txt');
     const { results } = await runCheckpointValidation(run, {
       checkpoints: [
@@ -268,13 +246,13 @@ describe('runCheckpointValidation', () => {
   });
 
   it('真 git 无关：检查点验证在非 git 目录照常工作', async () => {
-    // 回归钉：run-factory 在 startRun 构造 GitEvidence 不触发取证（懒），
+    // 创建运行只构造懒加载的 GitEvidence，不触发取证。
     // 检查点验证全链不碰 git
     const root = track(createProjectFixture({
       name: 'cpr-nogit',
       files: { [DEFAULT_CHECKPOINTS_FILE]: CP_YML, 'README.md': '# demo\n' },
     }));
-    const run = createRunFactory({ projectPath: root }).startRun();
+    const run = createRun({ projectPath: root });
     const { results } = await runCheckpointValidation(run);
     expect(results[0].passed).toBe(true);
   });

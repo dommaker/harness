@@ -1,24 +1,7 @@
 /**
- * 包根快捷函数（Phase 2 兼容 Adapter：收口到 RunFactory 装配链）
- *
- * 2026-12-12 架构评估 Phase 2「收口真实实现分叉」：checkConstraints /
- * collectConstraints 不再直建 ConstraintChecker / getInstance() 绕开装配，
- * 改为经 createRunFactory 装配（与 ProjectHarness 同一工厂、同一生效集链路与
- * 证据来源，入口装配分叉由构造收口），再调 runConstraintChecks 双出口执行体
- * 取旧形状 result 返回。
- *
- * 兼容契约逐字不动（验收：旧选项和异常契约不被静默改变）：
- * - options 签名（onTrace / customConfig）与 ConstraintCheckResult 返回形状不变；
- * - block 模式首个 error 级查实违规抛 ConstraintViolationError（#119 契约），
- *   collect 模式全量收集不抛；
- * - customConfig 不传/null = 加载项目 merged config（与 CLI 同一生效集），
- *   显式传入 = 尊重调用方覆盖；
- * - onTrace 为执行中回调（block 抛错时已完成的回调不丢失）；
- * - source 缺省 'library'（RunFactory 缺省），trace 经装配带 runId/source 盖章。
- *
- * 依赖方向：本文件 value-import run-facts（下行）；checker.ts 不 import 本文件
- * ——快捷函数从 checker.ts 整体搬入本文件正是为了断掉
- * checker → project-harness → run-factory → checker 的模块环。
+ * 包根快捷函数：与 CLI 共用 createRun 装配和约束执行体。
+ * block 抛出 ConstraintViolationError，collect 全量收集；customConfig 与 onTrace 契约不变。
+ * collectConstraintFacts 返回同一执行体的版本化事实报告，不产出业务放行结论。
  */
 
 import type {
@@ -27,7 +10,8 @@ import type {
   ConstraintResult,
 } from '../../types/constraint';
 import type { MergedConstraintsConfig } from '../../types/project-config';
-import { createRunFactory } from '../run-facts/run-factory';
+import type { RunFactReport } from '../../types/run-facts';
+import { createRun } from '../run-facts/run';
 import { runConstraintChecks } from '../run-facts/constraint-run';
 
 /**
@@ -37,7 +21,7 @@ export interface CheckConstraintsOptions {
   /**
    * 每条约束完成后的执行中回调（ADR-0044：trace 双轨收口）
    *
-   * 经 RunFactory 装配注入 per-check 循环——block 模式抛 ConstraintViolationError
+   * 经 createRun 装配注入 per-check 循环——block 模式抛 ConstraintViolationError
    * 时，已完成的检查回调已全部发出（事后遍历的旧实现异常路径整批丢失）。
    */
   onTrace?: (result: ConstraintResult) => void;
@@ -49,20 +33,31 @@ export interface CheckConstraintsOptions {
   customConfig?: MergedConstraintsConfig | null;
 }
 
+/**
+ * collectConstraintFacts 选项：沿用 CheckConstraintsOptions 的 customConfig/onTrace 语义，
+ * 额外允许 HTTP/MCP Adapter 标注真实调用来源
+ */
+export interface CollectConstraintFactsOptions extends CheckConstraintsOptions {
+  /** 调用来源；缺省 library，HTTP/MCP Adapter 应传真实来源 */
+  source?: RunFactReport['source'];
+}
+
+function createQuickRun(context: ConstraintContext, options?: CollectConstraintFactsOptions) {
+  return createRun({
+    projectPath: context.projectPath || process.cwd(),
+    customConfig: options?.customConfig,
+    onCheckResult: options?.onTrace,
+    source: options?.source,
+  });
+}
+
 async function runQuickConstraints(
   context: ConstraintContext,
   options: CheckConstraintsOptions | undefined,
   mode: 'block' | 'collect'
 ): Promise<ConstraintCheckResult> {
-  const factory = createRunFactory({
-    projectPath: context.projectPath || process.cwd(),
-    customConfig: options?.customConfig,
-    onCheckResult: options?.onTrace,
-    // source 缺省 'library'（RunFactoryOptions.source 缺省值）
-  });
-  const run = factory.startRun({});
-  // 双出口执行体：block 模式 ConstraintViolationError 原样向上传播（#119 契约），
-  // 旧形状 result 是快捷函数的既有返回面；事实 report 面由 ProjectHarness 消费
+  const run = createQuickRun(context, options);
+  // block 模式的 ConstraintViolationError 原样向上传播。
   const output = await runConstraintChecks(run, { context, mode });
   return output.result;
 }
@@ -93,4 +88,17 @@ export async function collectConstraints(
   options?: CheckConstraintsOptions
 ): Promise<ConstraintCheckResult> {
   return runQuickConstraints(context, options, 'collect');
+}
+
+/**
+ * 收集模式执行约束检查并返回版本化事实报告。
+ * 只报告执行与检查结果，不产生业务放行结论。
+ */
+export async function collectConstraintFacts(
+  context: ConstraintContext,
+  options?: CollectConstraintFactsOptions
+): Promise<RunFactReport> {
+  const run = createQuickRun(context, options);
+  const output = await runConstraintChecks(run, { context, mode: 'collect' });
+  return output.report;
 }

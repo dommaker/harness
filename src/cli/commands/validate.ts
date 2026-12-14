@@ -2,13 +2,12 @@
  * harness validate 命令
  *
  * 验证检查点是否满足（执行面经统一事实层装配：ADR-0044——
- * 检查点加载 / command policy / 验证执行与 ProjectHarness.validateCheckpoints
- * 同一条 run-facts 链路；本命令是薄输出 Adapter：打印与退出码映射保持既有形状）
+ * 检查点加载、命令策略与执行共用 run-facts 链路；本命令只负责打印与退出码。
  */
 
 import chalk from 'chalk';
 import * as path from 'path';
-import { createRunFactory } from '../../core/run-facts/run-factory';
+import { createRun } from '../../core/run-facts/run';
 import { runCheckpointValidation, loadCheckpointsFile } from '../../core/run-facts/checkpoint-run';
 import {
   formatCommandPlan,
@@ -29,8 +28,7 @@ export interface ValidateOptions {
 }
 
 /**
- * 加载检查点配置（薄转发：实现住 core/run-facts/checkpoint-run，CLI 与
- * ProjectHarness.validateCheckpoints 共用同一条加载链；ENOENT 提示行保持既有输出）
+ * 加载检查点配置；ENOENT 提示行保持既有输出。
  */
 async function loadCheckpoints(filePath: string, io: CommandIO): Promise<Checkpoint[]> {
   return loadCheckpointsFile(filePath, missing => {
@@ -75,9 +73,8 @@ export async function validate(
   }
 
   // 统一装配 + 验证执行（ADR-0044）：CheckpointValidator 复用（ADR-0036 分工不动），
-  // commandPolicy 经 RunFactory 装配——授权只来自 CLI flag，仓内 YAML 不作授权来源
-  const factory = createRunFactory({ projectPath, readOnly: options.readOnly, source: 'cli' });
-  const run = factory.startRun({});
+  // commandPolicy 经 createRun 装配——授权只来自 CLI flag，仓内 YAML 不作授权来源
+  const run = createRun({ projectPath, readOnly: options.readOnly, source: 'cli' });
   const context: Partial<CheckpointContext> = {};
   const { results } = await runCheckpointValidation(run, { checkpoints, context });
 

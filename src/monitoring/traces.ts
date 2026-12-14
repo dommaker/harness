@@ -11,14 +11,13 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { readJsonl, readJsonlEnds, appendJsonl } from '../utils/jsonl';
+import { readJsonl, appendJsonl } from '../utils/jsonl';
 import { rotateTimestamped } from '../utils/log-rotate';
 import {
   DEFAULT_TRACE_FILE,
   type ExecutionTrace,
   type TraceFilter,
   type TraceCollectorConfig,
-  type TraceWriteStats,
 } from '../types/trace';
 import type { RunTarget } from '../core/constraints/run-env';
 
@@ -109,12 +108,6 @@ const DEFAULT_CONFIG = {
 export class TraceCollector {
   private config: TraceCollectorConfig;
   private traceFile: string;
-  /** 写延迟累计（ADR-0046；进程内实例级，读侧新进程不在本面） */
-  private writeStats: { writes: number; totalMs: number; maxMs: number } = {
-    writes: 0,
-    totalMs: 0,
-    maxMs: 0,
-  };
 
   constructor(config?: Partial<TraceCollectorConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -125,17 +118,8 @@ export class TraceCollector {
     this.traceFile = this.config.projectPath
       ? path.resolve(this.config.projectPath, traceFile)
       : traceFile;
-    this.ensureDirectory();
-  }
-
-  /**
-   * 确保 trace 目录存在
-   */
-  private ensureDirectory(): void {
     const dir = path.dirname(this.traceFile);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   }
 
   /**
@@ -145,40 +129,12 @@ export class TraceCollector {
    * - 追加写入（不读取现有内容）
    * - 单行 JSON（便于批量处理）
    * - 零 Token 成本
-   *
-   * 写延迟采集（ADR-0046）：appendJsonl 的同步耗时逐条累计进 writeStats——
-   * 内嵌（长驻）消费方经 getWriteStats() 读真实写入延迟；CLI 读侧是新进程，
-   * 拿不到本统计是真实采集边界（明确 absent，不伪造 0）。
    */
   record(trace: ExecutionTrace): void {
     if (!this.config.enabled) return;
 
-    // 检查文件大小，必要时滚动
     this.checkFileSize();
-
-    // 追加写入（写链收口：ensureDir + append，harness#82）
-    const started = Date.now();
     appendJsonl(this.traceFile, trace);
-    const elapsed = Date.now() - started;
-    this.writeStats.writes++;
-    this.writeStats.totalMs += elapsed;
-    if (elapsed > this.writeStats.maxMs) this.writeStats.maxMs = elapsed;
-  }
-
-  /**
-   * trace 写入延迟统计（进程内可测面，ADR-0046）
-   *
-   * 真实累计值：writes/totalMs/avgMs/maxMs。未写过 = 全 0（那是「真没写」，
-   * 不是「采集不到」）；读侧进程（status/constraints report）没有本实例，
-   * 基线面只消费 traceBytes（文件字节，statSync 真实可读），写入延迟 absent。
-   */
-  getWriteStats(): TraceWriteStats {
-    return {
-      writes: this.writeStats.writes,
-      totalMs: this.writeStats.totalMs,
-      avgMs: this.writeStats.writes > 0 ? this.writeStats.totalMs / this.writeStats.writes : 0,
-      maxMs: this.writeStats.maxMs,
-    };
   }
 
   /**
@@ -302,17 +258,8 @@ export class TraceCollector {
 
     const stats = fs.statSync(this.traceFile);
     if (stats.size >= (this.config.maxFileSize ?? DEFAULT_CONFIG.maxFileSize)) {
-      this.rotateFile();
+      rotateTimestamped(this.traceFile);
     }
-  }
-
-  /**
-   * 滚动文件
-   *
-   * 将当前文件重命名为带时间戳的备份（实现正本 = utils/log-rotate）
-   */
-  private rotateFile(): void {
-    rotateTimestamped(this.traceFile);
   }
 
   /**
@@ -324,34 +271,4 @@ export class TraceCollector {
     return pruneRotatedTraceFiles(this.traceFile, maxAgeDays);
   }
 
-  /**
-   * 获取 trace 文件统计信息
-   */
-  getStats(): {
-    fileExists: boolean;
-    fileSize: number;
-    totalLines: number;
-    oldestTrace?: number;
-    newestTrace?: number;
-  } {
-    if (!fs.existsSync(this.traceFile)) {
-      return { fileExists: false, fileSize: 0, totalLines: 0 };
-    }
-
-    const stats = fs.statSync(this.traceFile);
-    // 坏行策略：skip（同 read，裁决 4）；首/末时间戳取首/末条合法记录；
-    // totalLines 保持原始非空行数口径（合法 + 坏行）
-    // 计数去向：并进 totalLines 的原始行数口径（裁决 4 冻结，改口径属行为变更）；
-    // 本方法只出统计不出告警，要单列坏行数的消费方走 readReport()
-    // 实现经 readJsonlEnds 只 parse 两端（harness#114）：签名与口径逐字节不变
-    const { totalLines, first, last } = readJsonlEnds<ExecutionTrace>(this.traceFile, 'skip');
-
-    return {
-      fileExists: true,
-      fileSize: stats.size,
-      totalLines,
-      oldestTrace: first?.timestamp,
-      newestTrace: last?.timestamp,
-    };
-  }
 }

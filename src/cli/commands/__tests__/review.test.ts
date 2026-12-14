@@ -3,7 +3,7 @@
  */
 
 import { review, reviewStatus } from '../review';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { decide, fakeGate, throwingGate } from './gate-decision';
 import { execAsync } from '../../../utils/exec';
 import { ReviewGate } from '../../../gates/review';
@@ -16,7 +16,7 @@ jest.mock('../../../gates/review', () => ({
   // parsePrView 用真实现（reviewStatus 的解析正本集成路径），只换 ReviewGate 类壳
   ...jest.requireActual('../../../gates/review'),
   ReviewGate: jest.fn().mockImplementation(() => ({
-    evaluate: jest.fn(),
+    check: jest.fn(),
   })),
 }));
 

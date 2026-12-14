@@ -71,9 +71,7 @@ function renderStatsRow(s: ConstraintUsageStats): string {
  *
  * 与 markdown 表同源（同一 report 对象），供 CI/脚本直接解析：
  * 五轴分类计数、evaluated 分母、退役候选、集成健康、schemaVersion/source 基线、
- * trace 字节。明确缺席的采集面（不伪造）：cacheHitRate 与 trace 写入延迟——
- * 前者当前没有采集 counters，后者是写入进程内 TraceCollector.getWriteStats()
- * 的统计，导出进程读不到（absent，非 0）。
+ * trace 字节。cacheHitRate 当前没有采集 counters，明确缺席而不伪造。
  */
 export function buildMachineBaseline(report: ConstraintsUsageReport): Record<string, unknown> {
   return {

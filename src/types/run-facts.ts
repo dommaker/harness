@@ -113,6 +113,8 @@ interface CheckFactBase {
   ruleId: string;
   /** 是否必需项（约束 severity='error' / checkpoint check.required 缺省 true） */
   required: boolean;
+  /** 非空人读消息（fail 规则文案 / skip 原因 / checker 故障详情；未提供或空串时省略） */
+  message?: string;
   /** 证据行（自描述；未评估与 not_applicable 恒为空） */
   evidence: string[];
 }
@@ -179,7 +181,7 @@ export interface NotApplicableFact extends CheckFactBase {
 }
 
 /**
- * 单条检查事实（前三轴 + 原因码 + 证据；判别联合，合法组合编译期不可违反）
+ * 单条检查事实（前三轴 + 原因码 + 非空人读 message + 证据；判别联合，合法组合编译期不可违反）
  */
 export type CheckFact =
   | ToolFailureFact

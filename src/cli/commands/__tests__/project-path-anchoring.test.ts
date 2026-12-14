@@ -21,7 +21,7 @@ import { createProjectFixture } from '../../../test-setup/project-fixture';
 import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import { SpecAcceptanceGate } from '../../../gates/acceptance';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 import { runPassesGate } from '../passes-gate';
 import { acceptance } from '../acceptance';
 import { check } from '../check';

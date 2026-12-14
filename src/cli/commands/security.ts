@@ -13,7 +13,7 @@ import { errorMessage } from '../../utils/error';
 import { execFileAsync } from '../../utils/exec';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
 import { isCIEnvironment } from '../ci-policy';
-import { reportGateDecision, reportGateError } from '../gate-command';
+import { reportGateResult, reportGateError } from '../gate-command';
 
 export interface SecurityOptions {
   /** 项目路径 */
@@ -47,9 +47,9 @@ export async function security(
       ignoreDevDependencies: options.ignoreDevDeps,
     });
 
-    const decision = await gate.evaluate({ projectPath });
+    const result = await gate.scan({ projectPath });
 
-    return reportGateDecision(
+    return reportGateResult(
       io,
       {
         gateId: 'security',
@@ -71,7 +71,7 @@ export async function security(
           return lines;
         },
       },
-      decision
+      result
     );
   } catch (error) {
     return reportGateError(io, 'security', '安全门控', error);

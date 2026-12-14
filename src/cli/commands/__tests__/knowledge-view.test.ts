@@ -1,17 +1,9 @@
 /**
- * knowledge 投影收口闸（harness#133，架构评审候选4）
- *
- * knowledge 的 9 个子操作原先各自手写「json 投影 + 人读排版」两遍，同一个数据
- * 两处落地、字段名靠人对齐。本文件钉住收口后的四件事：
- *
- * 1. **源形状闸**：`knowledge/` 各子命令文件不再出现 chalk / store 构造 / JSON.stringify，
- *    `--json` 分支只余 audit 索引重建一处策略豁免（逐行冻结）；上色与分派的唯一落点在
- *    `knowledge-view.ts`（store 构造与 JSON.stringify 各恰好一处）。
- * 2. **json 形状冻结**：9/9 子操作的字段清单逐条对撞（新增/删字段须显式改清单）。
- * 3. **两投影一致性**：同一 fixture 下，display model 里声明的 `field` 锚点必须能在
- *    json 面解析到；json 面没有的派生量必须走 `derived` 并在此登记豁免理由（无化石条目）。
- * 4. **人读视图逐行冻结**：改造前的整屏输出逐行留档，防止收口顺带改文案。
+ * knowledge 九个子命令的对外输出闸：JSON 字段清单、满态/空态人读文案逐行冻结。
+ * 共享上色与 JSON 分派只有 knowledge-view.ts 一处。
  */
+
+import { captureIO, lastJsonOutput, type CapturingIO } from '../../../test-setup/capture-io';
 
 import * as fs from 'fs';
 import * as os from 'os';
@@ -28,20 +20,19 @@ jest.mock('chalk', () => ({
   cyan: jest.fn((s: string) => s),
 }));
 
-import { captureIO, lastJsonOutput, type CapturingIO } from '../../command-contract';
+
 import { FileKnowledgeStore } from '../../../knowledge/store';
 import type { KnowledgeEntry } from '../../../knowledge/types';
-import { knowledgeList, knowledgeListView } from '../knowledge/list';
-import { knowledgeSearch, knowledgeSearchView } from '../knowledge/search';
-import { knowledgeImport, knowledgeImportView } from '../knowledge/import';
-import { knowledgeDecay, knowledgeDecayView } from '../knowledge/decay';
-import { knowledgeStats, knowledgeStatsView } from '../knowledge/stats';
-import { knowledgeAudit, knowledgeAuditView } from '../knowledge/audit';
-import { knowledgeSnapshot, knowledgeSnapshotView } from '../knowledge/snapshot';
-import { knowledgeIndex, knowledgeIndexView } from '../knowledge/index';
-import { knowledgeHealth, knowledgeHealthView } from '../knowledge/health';
-import { emitKnowledgeView, toneForMaturity, type DisplayCell, type DisplayModel, type KnowledgeView } from '../knowledge-view';
-import type { MaturityLevel } from '../../../knowledge/types';
+import { knowledgeList } from '../knowledge/list';
+import { knowledgeSearchCommand } from '../knowledge/search';
+import { knowledgeImport } from '../knowledge/import';
+import { knowledgeDecay } from '../knowledge/decay';
+import { knowledgeStats } from '../knowledge/stats';
+import { knowledgeAudit } from '../knowledge/audit';
+import { knowledgeSnapshot } from '../knowledge/snapshot';
+import { knowledgeIndex } from '../knowledge/index';
+import { knowledgeHealth } from '../knowledge/health';
+import { emitKnowledge } from '../knowledge-view';
 
 const SRC_DIR = path.join(__dirname, '..');
 const DAY = 24 * 60 * 60 * 1000;
@@ -95,119 +86,65 @@ function normalize(root: string, text: string): string {
     .replace(/\d{4}-\d{2}-\d{2}/g, '<DATE>');
 }
 
-/** 9 个子命令的驱动面：builder（拿两投影）+ command（拿真实 stdout） */
+/** 9 个子命令的真实 CLI 驱动面。 */
 type SubName =
   | 'list' | 'search' | 'import' | 'decay' | 'stats'
   | 'audit' | 'snapshot' | 'index' | 'health';
 
 interface SubDriver {
   name: SubName;
-  build(root: string, out: CapturingIO): Promise<KnowledgeView> | KnowledgeView;
   run(root: string, out: CapturingIO, json: boolean): Promise<unknown> | unknown;
 }
 
 const SUBS: SubDriver[] = [
   {
     name: 'list',
-    build: (r, out) => knowledgeListView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeList({ projectPath: r, json }, out),
   },
   {
     name: 'search',
-    build: (r, out) => knowledgeSearchView('autolink', { projectPath: r, limit: 20 }, out),
-    run: (r, out, json) => knowledgeSearch('autolink', { projectPath: r, json, limit: 20 }, out),
+    run: (r, out, json) => knowledgeSearchCommand(['autolink'], { projectPath: r, json, limit: '20' }, out),
   },
   {
     name: 'import',
-    build: (r, out) => knowledgeImportView({ projectPath: r, sources: 'docs' }, out),
     run: (r, out, json) => knowledgeImport({ projectPath: r, json, sources: 'docs' }, out),
   },
   {
     name: 'decay',
-    build: (r, out) => knowledgeDecayView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeDecay({ projectPath: r, json }, out),
   },
   {
     name: 'stats',
-    build: (r, out) => knowledgeStatsView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeStats({ projectPath: r, json }, out),
   },
   {
     name: 'audit',
-    build: (r, out) => knowledgeAuditView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeAudit({ projectPath: r, json }, out),
   },
   {
     name: 'snapshot',
-    build: (r, out) => knowledgeSnapshotView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeSnapshot({ projectPath: r, json }, out),
   },
   {
     name: 'index',
-    build: (r, out) => knowledgeIndexView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeIndex({ projectPath: r, json }, out),
   },
   {
     name: 'health',
-    build: (r, out) => knowledgeHealthView({ projectPath: r }, out),
     run: (r, out, json) => knowledgeHealth({ projectPath: r, json }, out),
   },
 ];
 
-// ========================================
-// display model 遍历面
-// ========================================
-
-export function collectCells(model: DisplayModel): DisplayCell[] {
-  return model.sections.flatMap(s => s.rows.flatMap(r => r.cells));
-}
-
-/** 点分路径解析；数组支持 `.length` 与下标 */
+/** 点分路径解析；数组支持下标。 */
 function resolvePath(root: unknown, dotted: string): { found: boolean; value?: unknown } {
-  const parts = dotted.split('.');
   let cursor: unknown = root;
-  for (const part of parts) {
-    if (part === 'length' && Array.isArray(cursor)) { cursor = cursor.length; continue; }
+  for (const part of dotted.split('.')) {
     if (cursor === null || typeof cursor !== 'object') return { found: false };
     if (!(part in (cursor as Record<string, unknown>))) return { found: false };
     cursor = (cursor as Record<string, unknown>)[part];
   }
   return { found: true, value: cursor };
 }
-
-/** 一致性违例：field 锚点在 json 面解析不到，或派生量未登记 */
-function anchorViolations(data: unknown, model: DisplayModel, registeredDerived: string[]): string[] {
-  const violations: string[] = [];
-  for (const cell of collectCells(model)) {
-    if ('field' in cell) {
-      if (!resolvePath(data, cell.field).found) violations.push(`field 不在 json 面: ${cell.field}`);
-    } else if ('derived' in cell) {
-      if (!registeredDerived.includes(cell.derived)) violations.push(`派生量未登记豁免: ${cell.derived}`);
-    }
-  }
-  return violations;
-}
-
-/** 被用到的派生量键（用于反向查化石豁免） */
-function usedDerived(model: DisplayModel): string[] {
-  return collectCells(model)
-    .filter((c): c is Extract<DisplayCell, { derived: string }> => 'derived' in c)
-    .map(c => c.derived);
-}
-
-/**
- * 派生量豁免登记（验收 2 的「显式登记理由」）：人读面呈现、但 json 面按现状冻结未暴露的量。
- * 按**源码**核对而不是按 fixture 跑到的分支——溢出计数这类分支 fixture 够不着，
- * 但源码里再没有该派生量时，豁免同样该跟着删（无化石）。
- */
-const DERIVED_EXEMPTIONS: Record<string, string> = {
-  activeCount:
-    'stats 的人读面历史上就多给出一个「活跃」（非 archived）条目数，json 面只有 total。' +
-    '#133 冻结 json 现状不新增字段，故该派生量登记豁免。',
-  healthIssuesOverflow:
-    'health 人读面的「... 还有 N 条」取全量 issues 数组，而 json 面 issues 截前 50 条——' +
-    '锚 issues.length 会指向被截断的另一个数，故按派生量登记。',
-};
 
 function keysAt(parsed: unknown, dotted: string): string[] {
   const hit = dotted === '' ? { found: true, value: parsed } : resolvePath(parsed, dotted);
@@ -431,9 +368,9 @@ describe('闸 1：源形状——投影分派与上色只有一处', () => {
     const lines = code(knowledgeSource);
     expect(lines.filter(l => l.includes("from 'chalk'"))).toEqual([]);
     expect(lines.filter(l => l.includes('chalk.'))).toEqual([]);
-    // store 构造单点 = store-access.ts（ADR-0040 Phase 3 自 knowledge-view 拆出）
+    // store 构造单点 = store-access.ts
     expect(lines.filter(l => /new (File)?KnowledgeStore\(/.test(l))).toEqual([
-      'return new FileKnowledgeStore({ baseDir: resolveKnowledgeBaseDir(options, io) });',
+      'return new FileKnowledgeStore({ baseDir: resolveKnowledgeBaseDir(options) });',
     ]);
     expect(lines.filter(l => l.includes('JSON.stringify'))).toEqual([]);
   });
@@ -504,106 +441,13 @@ describe('闸 2：9/9 子操作 --json 字段清单冻结', () => {
   });
 });
 
-describe('闸 3：两投影一致性（同一 fixture）', () => {
-  for (const sub of SUBS) {
-    it(`${sub.name}：display model 声明的字段锚点全部在 json 面，派生量全部登记`, async () => {
-      const root = fixture();
-      try {
-        const view = await sub.build(root, io);
-        const model = view.human();
-        expect(anchorViolations(view.data, model, Object.keys(DERIVED_EXEMPTIONS))).toEqual([]);
-        for (const derived of usedDerived(model)) {
-          expect(DERIVED_EXEMPTIONS[derived]).toBeTruthy();
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    });
-
-    it(`${sub.name}：字段锚点在真实 --json 输出里同样解析得到`, async () => {
-      const root = fixture();
-      try {
-        // builder 会就地播报进度行，用独立 io 与之隔离
-        const view = await sub.build(root, captureIO());
-        const anchored = collectCells(view.human())
-          .filter((c): c is Extract<DisplayCell, { field: string }> => 'field' in c)
-          .map(c => c.field);
-        expect(anchored.length).toBeGreaterThan(0);
-        const fresh = fixture();
-        try {
-          await sub.run(fresh, io, true);
-          const parsed = JSON.parse(io.outText());
-          for (const field of anchored) {
-            expect({ field, found: resolvePath(parsed, field).found }).toEqual({ field, found: true });
-          }
-        } finally {
-          fs.rmSync(fresh, { recursive: true, force: true });
-        }
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    });
-  }
-
-  it('emit 的 json 面就是 data 的序列化：不加壳、不重排、不删键', () => {
+describe('共享输出口', () => {
+  it('JSON 就是 data 的序列化：不加壳、不重排、不删键', () => {
     const data = { b: 1, a: 'x', nested: { list: [1, 2] } };
     const jsonIo = captureIO();
-    const result = emitKnowledgeView(jsonIo, { json: true }, { data, human: () => ({ sections: [] }) });
+    const result = emitKnowledge(jsonIo, { json: true }, data, () => []);
     expect(jsonIo.outText()).toBe(JSON.stringify(data, null, 2) + '\n');
     expect(result).toEqual({ kind: 'ok' });
-  });
-
-  it('派生量豁免无化石：双向对撞源码里的 derived 声明与登记表', () => {
-    const source = knowledgeSource.join('\n');
-    const declared = [...source.matchAll(/derived: '([a-zA-Z]+)'/g)].map(m => m[1]);
-    expect(declared.length).toBeGreaterThan(0);
-    expect([...new Set(declared)].sort()).toEqual(Object.keys(DERIVED_EXEMPTIONS).sort());
-  });
-
-  it('反证探针：编造的字段锚点与未登记派生量都能被本闸抓到', () => {
-    const data = { real: { nested: 1 }, list: [1, 2] };
-    const fake: DisplayModel = {
-      sections: [{
-        rows: [
-          { cells: [{ field: 'real.nested', text: '1' }, { field: 'nope.missing', text: 'x' }] },
-          { cells: [{ field: 'list.length', text: '2' }, { derived: 'notRegistered', text: 'y' }] },
-          { cells: [{ label: '纯文案无需锚点' }] },
-        ],
-      }],
-    };
-    expect(anchorViolations(data, fake, ['activeCount'])).toEqual([
-      'field 不在 json 面: nope.missing',
-      '派生量未登记豁免: notRegistered',
-    ]);
-    expect(resolvePath(data, 'real.nested').found).toBe(true);
-    expect(resolvePath(data, 'nope.missing').found).toBe(false);
-  });
-});
-
-describe('stats 成熟度格的 tone 传递（harness#158，复审 M7 假闸补钉）', () => {
-  // knowledge-tone-mapping.test.ts 钉住了 toneForMaturity 表与渲染链，但没钉「命令侧真的把
-  // tone 传进格」——把 knowledge/stats.ts 成熟度格的 `tone:` 摘掉，全仓零红。此处看结构不看 ANSI，
-  // 不违背本文件 identity-mock 的立场。
-  it('按成熟度段每行首格必须携带 tone 且 = toneForMaturity(maturity)', async () => {
-    const root = fixture();
-    try {
-      const view = await knowledgeStatsView({ projectPath: root }, captureIO());
-      const section = view.human().sections.find(s => s.title === '  按成熟度:');
-      expect(section).toBeDefined();
-      const rows = section!.rows.filter(r => r.cells.some(c => 'field' in c));
-      expect(rows.length).toBeGreaterThan(0);
-      for (const row of rows) {
-        const cell = row.cells[0];
-        expect('field' in cell).toBe(true);
-        const field = (cell as { field: string }).field;
-        expect(field.startsWith('byMaturity.')).toBe(true);
-        const maturity = field.slice('byMaturity.'.length) as MaturityLevel;
-        expect({ maturity, tone: (cell as { tone?: string }).tone })
-          .toEqual({ maturity, tone: toneForMaturity(maturity) });
-      }
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
   });
 });
 

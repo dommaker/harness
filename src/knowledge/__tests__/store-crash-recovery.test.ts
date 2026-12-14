@@ -89,7 +89,6 @@ describe('知识库崩溃恢复（ADR-0043）', () => {
     // beforeGen + 2 = 恢复按 journal.generation 落盘（beforeGen+1）+ 本次变异再 +1
     expect(after.generation).toBe(beforeGen + 2);
     expect(fs.existsSync(journalPath())).toBe(false);
-    expect(fresh.getWriteStats().journalRecoveries).toBe(1);
   });
 
   it('删除半完成：文件已删、index 未删 → 恢复后索引剔除，journal 清除', () => {
@@ -154,18 +153,14 @@ describe('知识库崩溃恢复（ADR-0043）', () => {
     expect(fs.existsSync(journalPath())).toBe(false);
   });
 
-  it('原子写 tmp 残留：锁内清理，计入 stats 与事件钩子', () => {
+  it('原子写 tmp 残留在锁内清理', () => {
     store.save(makeEntry({ id: 'REC-SEED' }));
     fs.writeFileSync(path.join(dir, 'index.json.42-deadbe.tmp'), 'partial', 'utf-8');
     fs.writeFileSync(path.join(dir, 'decision-REC-SEED.md.42-deadbe.tmp'), 'partial', 'utf-8');
 
-    const events: string[] = [];
-    const fresh = new FileKnowledgeStore({ baseDir: dir, onWriteEvent: e => events.push(e.kind) });
+    const fresh = new FileKnowledgeStore({ baseDir: dir });
     fresh.save(makeEntry({ id: 'REC-AFTER' }));
-
     expect(fs.readdirSync(dir).filter(n => n.endsWith('.tmp'))).toHaveLength(0);
-    expect(fresh.getWriteStats().tempFilesCleaned).toBe(2);
-    expect(events).toContain('temp-cleaned');
   });
 
   it('journal 损坏（非法 JSON）→ fail-fast 抛出，含修复指引，不静默吞掉', () => {
@@ -230,9 +225,7 @@ describe('知识库崩溃恢复（ADR-0043）', () => {
     const first = readIndexDoc();
     expect(first.entries.map(e => e.id)).toEqual(['REC-AFTER']);
 
-    // 第二次变异：journal 已清除，不再计入恢复
     fresh.save(makeEntry({ id: 'REC-MORE' }));
-    expect(fresh.getWriteStats().journalRecoveries).toBe(1);
     expect(readIndexDoc().entries.map(e => e.id).sort()).toEqual(['REC-AFTER', 'REC-MORE']);
   });
 

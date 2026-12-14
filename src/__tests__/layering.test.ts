@@ -280,7 +280,7 @@ describe('逐目录单向分层（harness#88 / #137）', () => {
       ['types/probe.ts', `import type { RunEnv } from '../core/constraints/run-env';`],
       ['knowledge/probe.ts', `import { DEFAULT_DECAY_CONFIG } from './types';`],
       ['bootstrap/probe.ts', `import { TraceCollector } from '../monitoring/traces';`],
-      ['core/probe.ts', `import { PRESETS_BY_NAME } from '../presets';`],
+      ['core/probe.ts', `import { PRESETS_BY_NAME } from '../presets/standard';`],
       ['failure/__tests__/probe.test.ts', `import { failureList } from '../../cli/commands/failure';`],
       ['core/constraints/__tests__/probe.test.ts', `import { checkConstraints } from '../../index';`],
       ['gates/__tests__/probe.test.ts', `import { createProjectFixture } from '../../test-setup/project-fixture';`],

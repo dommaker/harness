@@ -7,7 +7,7 @@
 
 import { knowledgeList } from '../knowledge/list';
 import { knowledgeImport } from '../knowledge/import';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 
 describe('knowledge list 枚举白名单', () => {
   it('--type 非法值 → usage-error 并点名非法值与可用集', async () => {

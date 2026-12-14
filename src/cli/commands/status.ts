@@ -88,9 +88,7 @@ export async function status(options: StatusOptions, io: CommandIO = processIO):
 
   // 基本统计
   log(io, chalk.gray(`记录数: ${traceCount} 条`));
-  // trace 基线（ADR-0046）：真实字节 + 新旧行按版本/来源分开；
-  // 写入延迟不在本面——那是写入进程 TraceCollector.getWriteStats() 的统计，
-  // 读侧进程没有该实例是真实采集边界（absent，不显示 0）
+  // trace 基线（ADR-0046）：真实字节 + 新旧行按版本/来源分开
   const sourceDist = Object.entries(bySource).map(([k, v]) => `${k}=${v}`).join(', ');
   log(io, chalk.gray(`trace: ${traceBytes} bytes | v1=${baseline.v1} v2=${baseline.v2} | 来源: ${sourceDist || '（无）'}`));
   log(io);
@@ -127,31 +125,30 @@ export async function status(options: StatusOptions, io: CommandIO = processIO):
   log(io, chalk.blue('📈 约束统计:'));
   log(io);
 
-  // severity='error'
-  const errorSummaries = summaries.filter((s: TraceSummary) => s.severity === 'error');
-  if (errorSummaries.length > 0) {
-    log(io, chalk.red('🔴 error 级约束:'));
-    errorSummaries.forEach((s: TraceSummary) => {
-      const status = s.passRate >= 1 ? '✅' : '❌';
-      log(io, `  ${status} ${s.constraintId}`);
+  const groups = [
+    {
+      severity: 'error',
+      heading: '🔴 error 级约束:',
+      paint: chalk.red,
+      icon: (s: TraceSummary) => s.passRate >= 1 ? '✅' : '❌',
+    },
+    {
+      severity: 'warning',
+      heading: '🟡 warning 级约束:',
+      paint: chalk.yellow,
+      icon: (s: TraceSummary) => s.passRate >= 0.8 ? '✅' : s.passRate >= 0.5 ? '⚠️' : '❌',
+    },
+  ] as const;
+  for (const group of groups) {
+    const matching = summaries.filter(s => s.severity === group.severity);
+    if (matching.length === 0) continue;
+    log(io, group.paint(group.heading));
+    for (const s of matching) {
+      log(io, `  ${group.icon(s)} ${s.constraintId}`);
       if (options.detail) {
         log(io, chalk.gray(`     检查: ${s.totalChecks} | 通过: ${(s.passRate * 100).toFixed(0)}% | 失败: ${(s.failRate * 100).toFixed(0)}% | 评估: ${s.evaluatedChecks ?? '-'} | unknown: ${s.unknownCount ?? 0} | failed: ${s.failedCount ?? 0} | not_run: ${s.notRunCount ?? 0}`));
       }
-    });
-    log(io);
-  }
-
-  // severity='warning'
-  const warningSummaries = summaries.filter((s: TraceSummary) => s.severity === 'warning');
-  if (warningSummaries.length > 0) {
-    log(io, chalk.yellow('🟡 warning 级约束:'));
-    warningSummaries.forEach((s: TraceSummary) => {
-      const status = s.passRate >= 0.8 ? '✅' : s.passRate >= 0.5 ? '⚠️' : '❌';
-      log(io, `  ${status} ${s.constraintId}`);
-      if (options.detail) {
-        log(io, chalk.gray(`     检查: ${s.totalChecks} | 通过: ${(s.passRate * 100).toFixed(0)}% | 失败: ${(s.failRate * 100).toFixed(0)}% | 评估: ${s.evaluatedChecks ?? '-'} | unknown: ${s.unknownCount ?? 0} | failed: ${s.failedCount ?? 0} | not_run: ${s.notRunCount ?? 0}`));
-      }
-    });
+    }
     log(io);
   }
 

@@ -64,32 +64,6 @@ interface JournalDoc {
   deletes: string[];
 }
 
-/** 写路径可观测计数（ADR-0043）：实例级，getWriteStats() 读取 */
-export interface KnowledgeWriteStats {
-  /** 持锁变异次数 */
-  mutations: number;
-  /** 发生过锁等待的次数 */
-  lockWaits: number;
-  /** 锁等待累计毫秒 */
-  lockWaitMs: number;
-  /** stale 锁被安全回收的次数 */
-  staleLocksRecovered: number;
-  /** journal 崩溃恢复次数 */
-  journalRecoveries: number;
-  /** 清理的原子写 tmp 残留数 */
-  tempFilesCleaned: number;
-  /** rebuildIndex 次数 */
-  rebuilds: number;
-}
-
-/** 写路径内部事件（ADR-0043）：可选构造钩子 onWriteEvent 逐条收到；不进包根公共面 */
-export type KnowledgeWriteEvent =
-  | { kind: 'lock-wait'; waitMs: number }
-  | { kind: 'stale-lock-recovered' }
-  | { kind: 'journal-recovered'; writes: number; deletes: number }
-  | { kind: 'temp-cleaned'; count: number }
-  | { kind: 'rebuild'; entries: number };
-
 /**
  * 解析 index 文档（v2 对象 / 旧数组两种正形）。形状非法 fail-fast 抛出——
  * 不吞成空库（损坏 ≠ 缺失，ADR-0040 同口径）。where 用于错误定位（index.json 或快照路径）。
@@ -209,22 +183,8 @@ export class FileKnowledgeStore implements KnowledgeStore {
   private indexCache: { mtimeMs: number; size: number; generation: number; entries: IndexEntry[] } | undefined;
   /** 旧格式 index（无 tokenCount）提示的实例级 once 闸（D7）：不重复刷屏 */
   private oldIndexHintShown = false;
-  /** 写路径可观测计数（ADR-0043）：getWriteStats() 读取 */
-  private stats: KnowledgeWriteStats = {
-    mutations: 0,
-    lockWaits: 0,
-    lockWaitMs: 0,
-    staleLocksRecovered: 0,
-    journalRecoveries: 0,
-    tempFilesCleaned: 0,
-    rebuilds: 0,
-  };
-  /** 可选写事件钩子（ADR-0043）：锁等待/stale 恢复/journal 恢复/清理/rebuild 逐条回调 */
-  private readonly onWriteEvent?: (event: KnowledgeWriteEvent) => void;
-
-  constructor(config?: { baseDir?: string; onWriteEvent?: (event: KnowledgeWriteEvent) => void }) {
-    this.baseDir = config?.baseDir || DEFAULT_DIR;
-    this.onWriteEvent = config?.onWriteEvent;
+  constructor(config: { baseDir?: string } = {}) {
+    this.baseDir = config.baseDir || DEFAULT_DIR;
     this.ensureDirectory();
   }
 
@@ -318,12 +278,7 @@ export class FileKnowledgeStore implements KnowledgeStore {
         merged.push(next);
       }
     }
-    if (merged.length === 0) return;
-    for (const entry of merged) {
-      this.assertEnumFields(entry);
-      this.assertEntryPathSafe(entry);
-    }
-    this.commitWrites(merged, []);
+    this.saveAll(merged);
   }
 
   delete(id: string): boolean {
@@ -371,38 +326,7 @@ export class FileKnowledgeStore implements KnowledgeStore {
         }
       }
       this.finalizeMutation(entries, generation + 1);
-      this.stats.rebuilds++;
-      this.emitWriteEvent({ kind: 'rebuild', entries: entries.length });
     });
-  }
-
-  /**
-   * 索引漂移检测（ADR-0043，只读、不持锁）：对照 index 与磁盘扫描结果。
-   * - indexedIdsMissingFiles：索引在册但条目文件缺失（可经 rebuildIndex 修复）
-   * - untrackedEntryFiles：磁盘有条目文件但索引未收录（外部手改/半更新，可经 rebuildIndex 收录）
-   */
-  detectDrift(): { indexedIdsMissingFiles: string[]; untrackedEntryFiles: string[] } {
-    const index = this.readIndex();
-    const indexedIds = new Set(index.map(e => e.id));
-    const indexedIdsMissingFiles: string[] = [];
-    for (const entry of index) {
-      if (!fs.existsSync(this.entryPath(entry))) {
-        indexedIdsMissingFiles.push(entry.id);
-      }
-    }
-    const untrackedEntryFiles: string[] = [];
-    for (const file of this.listFiles()) {
-      const entry = this.readFile(file);
-      if (entry && !indexedIds.has(entry.id)) {
-        untrackedEntryFiles.push(path.basename(file));
-      }
-    }
-    return { indexedIdsMissingFiles, untrackedEntryFiles };
-  }
-
-  /** 写路径可观测计数（ADR-0043）：锁等待/stale 恢复/journal 恢复/rebuild 等 */
-  getWriteStats(): KnowledgeWriteStats {
-    return { ...this.stats };
   }
 
   /**
@@ -732,40 +656,15 @@ export class FileKnowledgeStore implements KnowledgeStore {
 
   // ── 写锁 / 崩溃恢复（ADR-0043） ───────────────────────────
 
-  /**
-   * 全部变异的统一外壳：跨进程写锁 → 观测计数 → tmp 残留清理 → journal 崩溃恢复 → 执行。
-   * 锁等待超时/stale 回收在 write-lock.ts；任何写路径不绕过本方法。
-   */
+  /** 全部变异共用：写锁 → tmp 清理 → journal 恢复 → 执行。 */
   private mutate<T>(body: () => T): T {
     const handle = acquireWriteLock(this.baseDir);
     try {
-      this.stats.mutations++;
-      if (handle.waitMs > 0) {
-        this.stats.lockWaits++;
-        this.stats.lockWaitMs += handle.waitMs;
-        this.emitWriteEvent({ kind: 'lock-wait', waitMs: handle.waitMs });
-      }
-      if (handle.staleRecovered) {
-        this.stats.staleLocksRecovered++;
-        this.emitWriteEvent({ kind: 'stale-lock-recovered' });
-      }
-      const cleaned = cleanStaleTempFiles(this.baseDir);
-      if (cleaned > 0) {
-        this.stats.tempFilesCleaned += cleaned;
-        this.emitWriteEvent({ kind: 'temp-cleaned', count: cleaned });
-      }
+      cleanStaleTempFiles(this.baseDir);
       this.recoverFromJournalIfNeeded();
       return body();
     } finally {
       handle.release();
-    }
-  }
-
-  private emitWriteEvent(event: KnowledgeWriteEvent): void {
-    try {
-      this.onWriteEvent?.(event);
-    } catch {
-      // 观测钩子故障不影响写路径
     }
   }
 
@@ -900,8 +799,6 @@ export class FileKnowledgeStore implements KnowledgeStore {
         : generation + 1;
     this.writeIndexDoc(nextIndex, recoveredGeneration);
     this.removeJournalDoc();
-    this.stats.journalRecoveries++;
-    this.emitWriteEvent({ kind: 'journal-recovered', writes: journal.writes.length, deletes: journal.deletes.length });
   }
 
   private removeJournalDoc(): void {

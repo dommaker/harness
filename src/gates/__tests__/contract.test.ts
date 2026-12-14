@@ -48,20 +48,17 @@ describe('ContractGate', () => {
     expect(result.message).toContain('未找到契约文件');
   });
 
-  describe('统一接口 evaluate', () => {
-    it('有效契约 → abstain（冻结决策）', async () => {
+  describe('check', () => {
+    it('有效契约 → 通过', async () => {
       fs.writeFileSync(path.join(dir, 'openapi.yaml'), VALID_SPEC);
-      const decision = await new ContractGate().evaluate({projectPath: dir });
-      expect(decision.status).toBe('abstain');
-      expect(decision.result.gate).toBe('contract');
-      expect(Object.isFrozen(decision)).toBe(true);
+      const result = await new ContractGate().check({projectPath: dir });
+      expect(result).toMatchObject({ gate: 'contract', passed: true });
     });
 
-    it('无效契约 → deny', async () => {
+    it('无效契约 → 不通过', async () => {
       fs.writeFileSync(path.join(dir, 'openapi.yaml'), INVALID_SPEC);
-      const decision = await new ContractGate().evaluate({projectPath: dir });
-      expect(decision.status).toBe('deny');
-      expect(decision.result.passed).toBe(false);
+      const result = await new ContractGate().check({projectPath: dir });
+      expect(result.passed).toBe(false);
     });
 
     it('id 字段齐备', () => {

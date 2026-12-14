@@ -12,9 +12,11 @@
  * 3. 只在缺失时写：present → exists 分支不覆盖，正常 contextMissing 只走 created。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as path from 'path';
 import chalk from 'chalk';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import { contextDocFile, type ScaffoldFileSystem } from '../scaffold';
 import { createContextMd } from '../sync-docs/context-syncer';
 

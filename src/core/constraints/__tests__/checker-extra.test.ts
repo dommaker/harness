@@ -22,7 +22,7 @@ import { execSync } from 'child_process';
 
 describe('ConstraintChecker - 补充覆盖', () => {
   let tempDir: string;
-  const checker = ConstraintChecker.getInstance();
+  const checker = new ConstraintChecker();
 
   beforeAll(() => {
     // 创建临时 git 仓库
@@ -108,15 +108,6 @@ describe('ConstraintChecker - 补充覆盖', () => {
   });
 
   describe('自定义约束配置', () => {
-    it('per-request customConfig 应该生效', () => {
-      const constraints = checker.getConstraints({
-        constraints: {},
-        disabled: [],
-      });
-
-      expect(constraints).toEqual({});
-    });
-
     it('checkConstraint 带 customConfig 应命中配置内约束', async () => {
       const context: ConstraintContext = {
         operation: 'code_implementation',

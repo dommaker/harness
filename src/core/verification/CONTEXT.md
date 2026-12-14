@@ -21,3 +21,4 @@
 - 不解析 TAP/JUnit 输出推断测试充分性。
 - 不默认哈希整个工作区；subject 按阶段选择，本地一次性执行用 `local-execution`。
 - 旧 `.log` 不再充当 required 成功证明；失败诊断与成功证据物理分开。
+- 证据消费边界（2026-12-15 Phase 1 裁决）：`no_completion_without_verification` 以证据文件 mtime 严格晚于全部可读变更文件 mtime 判新鲜，`.harness/` 内部产物由 GitEvidence 排除以免证据落盘自我失效。该判定只是本地 mtime 新鲜度启发式，不绑定 commit/tree（删除时序与同刻精度外不可判），不能独立授权业务完成；业务完成须由消费方同次受控验证执行与最终 mergeCommit 回执共同确认。

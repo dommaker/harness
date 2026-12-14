@@ -4,9 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [6.0.0] - 2026-12-15
 
 ### Changes
+- refactor(core): Phase 2 内部 checker 结果收窄——内置 7 checker 与 3 模板统一返回 `CheckerOutcome` 判别联合（`pass`/`fail` + `evidence: string[]`，`not_applicable`/`unknown` + 精确 `reasonCode` + `message`）；旧公共 SDK 形状 `CheckOutcome`/`CheckSkip`/`CheckDetail` 标 `@deprecated` 保留兼容，`normalizeCheckOutcome` 同时归一新旧两种，包根导出清单不扩大。缺输入统一 `unknown` + `EvidenceMissing`；`ConfigInvalid`（`docs_freshness` 与 `context_doc_sync` 的 `context_files` enabled-empty）、未注册模板/非 gate 分发、`exec` spawn 失败与超时改抛带码 `ConstraintCheckFaultError`（`CommandSpawnFailed`/`CommandTimedOut` 归 `execution='failed'`，不再冒充对象违规），删除中文正则猜故障分类；旧式 SDK `CheckSkip` 携带故障组 `reasonCode` 同样优先归 `failed`；`exec` read-only 由 runner 在 evaluate 前统一产出 `not_run` + `ReadOnlyPolicy`
+- refactor(core): `ConstraintChecker.runChecks` 单循环统一负责 checker 异常→`failed`、政策→`not_run`、severity/required 快照与旧 `ConstraintResult`/`ConstraintCheckResult` adapter，同时产出 `CheckFact[]` 与旧结果；`runConstraintChecks` 直接以该 `CheckFact[]` 组装 `RunFactReport`，v2 trace 直接复用同一 `CheckFact`，删除 `runConstraintChecks`/trace 各自二次分类。block/collect、首 error 违规抛 `ConstraintViolationError`（带 `faults`）、故障不抛、`onTrace` 顺序、trigger 未命中无 item 与快捷入口返回全部保持
+- refactor(cli): Phase 0b `check`/`report` 以 `factReport.items` 为判定与统计唯一来源，旧 `result` 仅供 `constraint`/`rule`/`severity`/`skipReason` 等人读展示；`report` 的 `failed`/`warningViolations`/`violations` 只统计 `finding='fail'` 的对象违规，工具故障仅体现在 `run.executionSuccessful=false`。人读输出、JSON/Markdown 字段集合、read-only 本地 `skip`（0）/CI `incomplete`（2）与 `operation='file_modification'` 保持不变
+- feat(public-api): `collectConstraintFacts(context, options)` 新增可选 `traceRecorder` 并透传 `createRun`——传入时由 harness 在每条约束完成时直接写出 v2 trace（带本 run `runId`/`source` 与五轴 `execution`/`finding`/`reasonCode`，兼容字段照旧），消费方无需再用 `onTrace` 手转 v1；包根同步导出 `TraceRecorder` 类型。`checkConstraints`/`collectConstraints` 签名与行为不变
+- fix(core): `runConstraintChecks` 对显式传入且与 `run.projectPath` 不同根的 `request.context.projectPath` 抛配置错误（fail-closed，禁止 A 仓 run 证据查 B 仓；缺省或归一后同根行为不变）；`GitEvidence` 的 diff 命令补 `--relative`，修复 projectPath 为仓内子目录时 diff 输出仓根相对路径与 `ls-files`/`ls-tree` 的 cwd 相对路径混用导致的拼路径错位
+- docs(core): 钉住 `no_completion_without_verification` 产品定界——本地文件 mtime 新鲜度启发式，不绑定 commit/tree（删除时序与验证期间重叠修改存在已知盲区），不能独立授权业务完成；业务完成以消费方同次受控验证执行与最终 mergeCommit 回执为准，不建 dirty workspace 摘要/全仓哈希
 - feat(public-api): 包根新增只读事实入口 `collectConstraintFacts(context, options)`，经 `createRun` + collect 模式返回版本化 `RunFactReport`（支持 `customConfig`/`onTrace`，`source` 缺省 `library`，不返回 `allowed/canProceed`）；`CheckFact` 新增可选 `message` 字段，非空时透传 `ConstraintResult.message`（fail 规则文案、skip 原因与 checker 故障详情），未提供或空串时不生成该字段
 - refactor(public-api)!: 删除三仓零生产消费者的 `createProjectHarness`、`readConstraintCatalog`、`getExecutablePolicy` 及配套包根类型。约束执行迁移到既有 `checkConstraints()` / `collectConstraints()`，检查点使用 `CheckpointValidator`，生效集使用 `getEffectiveConstraints()`；CLI、trace 与 `report` 的运行事实字段不变
 - refactor(core): 一次性 `createRun()` 取代可重复 start 的 RunFactory，检查点直接返回 `CheckpointResult`，不再生成无人读取的第二份事实报告；约束退役/禁用共用备份、写后验证和失败回滚实现。包根直引实现文件，删除只服务包根转发的目录 barrel

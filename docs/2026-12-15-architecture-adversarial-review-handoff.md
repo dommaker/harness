@@ -149,6 +149,13 @@ studio 最小验证范围：`modules/harness` 的 run-facts、policy、routes �
 
 Phase 0 总验收：同一受控输入下，CLI、包根新入口、studio 新路径对执行状态、finding、required 完整性和 ReasonCode 给出一致语义；旧兼容输出不改写原始事实。
 
+### Phase 0b 实施记录（2026-12-15）
+
+- CLI `check` / `report` 改为以 `factReport.items` 为判定与统计唯一来源（`src/cli/commands/check.ts`、`report.ts`），旧 `ConstraintCheckResult` 仅按 `ruleId` 配对提供 `constraint`/`rule`/`severity`/`skipReason` 等人读展示。
+- 语义修正：`report` 的 `failed` / `warningViolations` / `violations` 只收 `finding='fail'` 的对象违规；工具/配置/执行通道故障（`execution='failed'`）仅体现在 `run.executionSuccessful=false`，不再被旧 `satisfied=false && !skipped` 混算为违规。
+- 逐字保持：check 各段输出与 kind 优先级（违规 > 未评估 > 故障）、`ConstraintViolationError.faults` 异常诊断、report JSON/Markdown 字段集合、read-only 本地 `skip`（0）/CI `incomplete`（2）、`report` 的 `operation='file_modification'`。
+- 总验收测试：`src/cli/commands/__tests__/report-fact-parity.test.ts` 在同一受控项目上对撞包根 `collectConstraintFacts`（`source='cli'`）与 CLI `report`/`check` 的 execution/finding/required/reasonCode、统计与 trace；studio 同源测试在 studio 仓另行落地。
+
 ## Phase 1：按证据用途处理主体
 
 先做产品裁决：哪些路径只是本地开发提示，哪些路径可以授权业务完成。
@@ -166,6 +173,12 @@ Phase 0 总验收：同一受控输入下，CLI、包根新入口、studio 新�
 - 执行定义摘要独立记录，不冒充完整环境摘要。
 
 必须有的反例：删除发生在证据前/后、同路径内容再次修改、新增 untracked、`.harness` 证据落盘、ignored 生成物变化、subject 不匹配。无法取得可靠主体时返回 unknown 或要求重跑，不把摘要缺失当 pass。
+
+### Phase 1 实施裁决（2026-12-15，最小完整落地）
+
+- **产品定界**：`no_completion_without_verification` 定位为本地工作区文件 mtime 新鲜度启发式，不绑定 commit/tree，不能独立授权业务完成。业务完成依据 = 消费方（studio）同次受控验证执行 + 最终 `mergeCommit` 回执。
+- **已落地**：`runConstraintChecks` 对跨根 `request.context.projectPath` 抛配置错误（fail-closed，不产出假绿事实报告）；`GitEvidence` diff 命令补 `--relative` 修复子目录 cwd 路径锚定；真实 git 反例测试钉住新增 untracked 使旧证据失效、`.harness` 落盘不自我失效、ignored 生成物不影响、同路径验证后再改失败，以及「证据前/后删除均判过」「验证期间重叠修改 mtime 早于证据落盘仍判新鲜」两处启发式盲区；`collectConstraintFacts` 新增可选 `traceRecorder` 直接写 v2 trace（供 studio 接入，替代 `onTrace` 手转 v1）。
+- **明确不建**：dirty workspace 变更清单摘要、全仓内容哈希、`RunFactReport.subject` 公共字段（无真实消费者）；跨根拒绝与文档定界已覆盖当前边界。
 
 ## Phase 2：内部 checker 结果收窄
 
@@ -190,6 +203,13 @@ Runner 统一负责：
 - 汇总、trace 和旧结果 Adapter。
 
 保留 block/collect。外部 YAML/JSON/HTTP 数据继续做运行时校验；TypeScript 判别联合不能替代这些检查。
+
+### Phase 2 实施记录（2026-12-15）
+
+- 内部判别联合 `CheckerOutcome`（`src/core/constraints/checkers/types.ts`）：`pass`/`fail` + `evidence: string[]`；`not_applicable`（`ConventionAbsent`）/`unknown`（`EvidenceMissing`/`ChangedFilesNotWired`/`MtimeTie`）+ `message`。内置 7 checker 与 3 模板全部切换；`CheckerOutcome` 与 `ConstraintCheckFaultError` 仅仓内导出，包根公共清单不扩大。
+- 公共 SDK 兼容：`CheckOutcome` 扩为 `CheckerOutcome | 旧形状`，`CheckSkip`/`CheckDetail` 标 `@deprecated`；`normalizeCheckOutcome` 同时归一新旧两种，外部旧式 `ConstraintCheck` 实现不破坏编译。
+- 类型化故障：新增 `ConstraintCheckFaultError(reasonCode, message, evidence?)`。`docs_freshness` 与 `context_doc_sync` 的 `context_files` enabled-empty 一致抛 `ConfigInvalid`（`docs_freshness` 置于 Step 1 之后、Step 2 fail-open catch 之外）；非 gate 分发与未注册模板抛 `ConfigInvalid`/`CheckerUnregistered`；`exec` spawn 失败/超时抛 `CommandSpawnFailed`/`CommandTimedOut`（归 `execution='failed'`，非对象违规），shell 非零退出（含 127）仍为 `fail`。runner 删除中文正则猜分类，且 `classifyCheckOutcome` 对旧式 SDK `CheckSkip` 携带故障组 `reasonCode` 优先归 `execution='failed'`（与 `constraintResultToFact` 一致）。
+- Runner 单循环（`ConstraintChecker.runChecks` + `facts.ts` 的 `classifyCheckOutcome`/`classifyCheckFault`）：每条检查只分类一次，同时产出 `CheckFact` 与旧 `ConstraintResult`；`exec` 声明 `projectCommand`，read-only 由 runner 在 evaluate 前统一拦截为 `not_run` + `ReadOnlyPolicy`。v2 trace 与 `runConstraintChecks` 直接复用 `CheckFact`，无 `FailFastStopped` 幽灵项。
 
 ## 明确非目标
 

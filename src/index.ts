@@ -150,6 +150,7 @@ export type {
 // 约束检查引擎（便捷 API；options 统一签名，ADR-0003）
 // ========================================
 export { checkConstraint } from './core/constraints/checker';
+export type { TraceRecorder } from './core/constraints/checker';
 export {
   checkConstraints,
   collectConstraints,

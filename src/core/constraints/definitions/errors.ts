@@ -22,7 +22,7 @@ export const ERROR_CONSTRAINTS: Record<string, Constraint> = {
     severity: 'error',
     trigger: 'code_implementation',
     enforcement: 'verify-completion',
-    description: '在声明任何任务完成之前，必须真实运行项目声明的测试等验证命令，由执行器生成 status=passed 的结构化验证记录（VerificationEvidence，.harness/evidence/*.json；harness passes-gate 运行或外部验证事件写入）作为完成证据；记录须晚于最新变更，缺失、过期或非 passed 状态即违规。旧 .log 输出与失败诊断（.harness/evidence/failed/）仅供人审排查，不构成成功证据。验证命令集由项目自行声明，全量验证留给 CI 流程。',
+    description: '在声明任何任务完成之前，必须真实运行项目声明的测试等验证命令，由执行器生成 status=passed 的结构化验证记录（VerificationEvidence，.harness/evidence/*.json；harness passes-gate 运行或外部验证事件写入）作为完成证据；记录须晚于最新变更，缺失、过期或非 passed 状态即违规。旧 .log 输出与失败诊断（.harness/evidence/failed/）仅供人审排查，不构成成功证据。验证命令集由项目自行声明，全量验证留给 CI 流程。产品定界：本约束只是本地工作区文件 mtime 新鲜度启发式，不绑定 commit/tree——无法区分文件在证据前还是证据后删除，验证执行期间修改且 mtime 早于证据落盘的代码也可能被判新鲜；因此它不能独立授权业务完成，业务完成须由消费方的同次受控验证执行与最终合并提交回执（mergeCommit）共同确认。',
   },
 
   /**

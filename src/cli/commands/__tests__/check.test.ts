@@ -233,7 +233,7 @@ describe('check command（真 git fixture）', () => {
 
       // 触发条件由真 diff 推断出 test_creation，checker 经 env.stagedDiff() 读到真 diff
       expect(io.outText()).toContain('触发条件: test_creation, code_implementation');
-      expect(commands).toContain('git diff --cached');
+      expect(commands).toContain('git diff --cached --relative');
       expect(io.outText()).toContain('禁止简化测试绕过困难');
       expect(result.kind).toBe('fail');
     });
@@ -407,8 +407,8 @@ describe('check command（真 git fixture）', () => {
 
       expect(result).toEqual({ kind: 'ok' });
       expect(requests.filter(r => r === 'stagedDiff').length).toBeGreaterThanOrEqual(2);
-      expect(commands.filter(c => c === 'git diff --cached')).toHaveLength(1);
-      expect(commands).toContain('git diff --cached --name-only');
+      expect(commands.filter(c => c === 'git diff --cached --relative')).toHaveLength(1);
+      expect(commands).toContain('git diff --cached --name-only --relative');
       expect(new Set(commands).size).toBe(commands.length);
     });
 
@@ -423,8 +423,8 @@ describe('check command（真 git fixture）', () => {
         io
       );
       expect(staged.requests).toContain('changedFileNames:true');
-      expect(staged.commands).toContain('git diff --cached --name-only');
-      expect(staged.commands).not.toContain('git diff --name-only');
+      expect(staged.commands).toContain('git diff --cached --name-only --relative');
+      expect(staged.commands).not.toContain('git diff --name-only --relative');
 
       const worktreeDir = gitRepo();
       write(worktreeDir, 'src/existing.ts', 'export const a = 3;\n');
@@ -436,8 +436,8 @@ describe('check command（真 git fixture）', () => {
         io
       );
       expect(worktree.requests).toContain('changedFileNames:false');
-      expect(worktree.commands).toContain('git diff --name-only');
-      expect(worktree.commands).not.toContain('git diff --cached --name-only');
+      expect(worktree.commands).toContain('git diff --name-only --relative');
+      expect(worktree.commands).not.toContain('git diff --cached --name-only --relative');
     });
   });
 

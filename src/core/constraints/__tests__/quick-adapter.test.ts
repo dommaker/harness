@@ -15,6 +15,8 @@ import { checkConstraints, collectConstraints, collectConstraintFacts } from '..
 import { CONSTRAINTS } from '../definitions';
 import { ConstraintViolationError } from '../../../types/constraint';
 import type { ConstraintContext, ConstraintResult } from '../../../types/constraint';
+import type { TraceRecorder } from '../../../index';
+import type { ExecutionTrace } from '../../../types/trace';
 import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -191,6 +193,68 @@ describe('collectConstraintFacts 公共事实入口', () => {
       onTrace: result => traced.push(result),
     });
     expect(traced.map(result => result.id)).toEqual(report.items.map(item => item.ruleId));
+  });
+
+  it('traceRecorder：harness 直接写 v2 trace（runId/source/execution/finding），无需消费方手转 v1', async () => {
+    const traces: ExecutionTrace[] = [];
+    const recorder: TraceRecorder = { record: trace => traces.push(trace) };
+
+    const unknown = await collectConstraintFacts(
+      { ...CLEAN, changedFiles: undefined },
+      { ...completionOnly, source: 'http', traceRecorder: recorder }
+    );
+    expect(traces).toHaveLength(1);
+    expect(traces[0]).toMatchObject({
+      schemaVersion: 2,
+      runId: unknown.runId,
+      source: 'http',
+      constraintId: 'no_completion_without_verification',
+      execution: 'completed',
+      finding: 'unknown',
+      reasonCode: 'ChangedFilesNotWired',
+      result: 'skip',
+    });
+
+    traces.length = 0;
+    const pass = await collectConstraintFacts(CLEAN, { ...completionOnly, traceRecorder: recorder });
+    expect(traces).toHaveLength(1);
+    expect(traces[0]).toMatchObject({
+      schemaVersion: 2,
+      runId: pass.runId,
+      source: 'library',
+      execution: 'completed',
+      finding: 'pass',
+      result: 'pass',
+    });
+
+    traces.length = 0;
+    const fail = await collectConstraintFacts(VIOLATING, { ...completionOnly, traceRecorder: recorder });
+    expect(traces).toHaveLength(1);
+    expect(traces[0]).toMatchObject({
+      schemaVersion: 2,
+      runId: fail.runId,
+      source: 'library',
+      execution: 'completed',
+      finding: 'fail',
+      result: 'fail',
+    });
+  });
+
+  it('traceRecorder 与 onTrace 并存：v2 trace 与旧 ConstraintResult 回调各走各路', async () => {
+    const traces: ExecutionTrace[] = [];
+    const legacy: ConstraintResult[] = [];
+    const report = await collectConstraintFacts(CLEAN, {
+      ...completionOnly,
+      traceRecorder: { record: trace => traces.push(trace) },
+      onTrace: result => legacy.push(result),
+    });
+    expect(traces.map(t => [t.constraintId, t.execution, t.finding])).toEqual([
+      ['no_completion_without_verification', 'completed', 'pass'],
+    ]);
+    expect(traces[0].runId).toBe(report.runId);
+    expect(legacy.map(r => [r.id, r.satisfied])).toEqual([
+      ['no_completion_without_verification', true],
+    ]);
   });
 
   it('缺省加载项目 merged config', async () => {

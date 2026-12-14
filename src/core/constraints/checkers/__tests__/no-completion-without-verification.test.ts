@@ -21,8 +21,10 @@ import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 import { ConstraintChecker } from '../../checker';
 import { CONSTRAINTS } from '../../definitions';
+import { buildConstraintContext } from '../../context-builder';
 import { getConstraintCheck } from '..';
 import { PassesGate } from '../../../validators/passes-gate';
 import { DEFAULT_TRACE_FILE } from '../../../../types/trace';
@@ -323,6 +325,128 @@ describe('no_completion_without_verification（harness#183 + 2026-12-14 P0 修�
     expect(fs.readdirSync(evidenceDir).some(f => f.startsWith('test-') && f.endsWith('.json'))).toBe(true);
 
     const result = await checker.check(LAW, contextOf(['src/a.ts']));
+    expect(result.skipped).toBeUndefined();
+    expect(result.satisfied).toBe(true);
+  });
+});
+
+describe('真实 git 工作区的新鲜度反例与启发式边界（Phase 1）', () => {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+
+  function initGitRepo(files: Record<string, string> = { 'src/a.ts': 'export const a = 1;\n' }): void {
+    git('init', '-q');
+    git('config', 'user.email', 'fixture@example.com');
+    git('config', 'user.name', 'Fixture');
+    for (const [rel, content] of Object.entries(files)) {
+      const abs = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content);
+    }
+    git('add', '.');
+    git('commit', '-q', '-m', 'baseline');
+  }
+
+  function writeAgo(rel: string, content: string, msAgo: number, stage = false): void {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+    const when = new Date(Date.now() - msAgo);
+    fs.utimesSync(abs, when, when);
+    if (stage) git('add', '--', rel);
+  }
+
+  async function checkGitContext() {
+    const context = buildConstraintContext({ projectPath: dir, staged: true });
+    return { context, result: await checker.check(LAW, context) };
+  }
+
+  it('新增 untracked 代码文件使旧证据失效（经 GitEvidence → buildConstraintContext 接线）', async () => {
+    initGitRepo();
+    writeAgo('src/a.ts', 'export const a = 2;\n', 60_000);
+    writePassedRecord('test-old.json', new Date(Date.now() - 30_000));
+    fs.writeFileSync(path.join(dir, 'src', 'untracked.ts'), 'export const n = 1;\n');
+
+    const { context, result } = await checkGitContext();
+    expect(context.changedFiles).toContain('src/untracked.ts');
+    expect(result.skipped).toBeUndefined();
+    expect(result.satisfied).toBe(false);
+    expect(result.evidence?.join('\n')).toContain('src/untracked.ts');
+  });
+
+  it('.harness 证据落盘不自我失效：写入 passed 记录后 changedFiles 不含 .harness，约束通过', async () => {
+    initGitRepo();
+    writeAgo('src/a.ts', 'export const a = 2;\n', 60_000, true);
+    // 证据时间故意早于落盘当下：若 .harness 未被 GitEvidence 排除，自身 mtime 会把证据判过期
+    writePassedRecord('test-self.json', new Date(Date.now() - 5_000));
+
+    const { context, result } = await checkGitContext();
+    expect(context.changedFiles).toEqual(['src/a.ts']);
+    expect(result.skipped).toBeUndefined();
+    expect(result.satisfied).toBe(true);
+  });
+
+  it('ignored 生成物（dist/、*.log）mtime 更新也不影响判定', async () => {
+    initGitRepo({
+      'src/a.ts': 'export const a = 1;\n',
+      '.gitignore': 'dist/\n*.log\n',
+    });
+    writeAgo('src/a.ts', 'export const a = 2;\n', 60_000, true);
+    writePassedRecord('test-ignored.json', new Date(Date.now() - 5_000));
+    writeAgo('dist/bundle.js', 'compiled\n', 0);
+    writeAgo('debug.log', 'noise\n', 0);
+
+    const { context, result } = await checkGitContext();
+    expect(context.changedFiles).toEqual(['src/a.ts']);
+    expect(result.skipped).toBeUndefined();
+    expect(result.satisfied).toBe(true);
+  });
+
+  it('真实删除发生在证据前/后的边界：已删除文件无 mtime，两种时序均判过（启发式限度）', async () => {
+    initGitRepo({ 'src/a.ts': 'export const a = 1;\n', 'src/gone.ts': 'export const g = 1;\n' });
+
+    // 证据前删除：变更清单含 gone.ts，stat 不可读被跳过，靠可读文件判定
+    writeAgo('src/a.ts', 'export const a = 2;\n', 60_000, true);
+    git('rm', '-q', '--', 'src/gone.ts');
+    writePassedRecord('test-after-delete.json', new Date());
+    const before = await checkGitContext();
+    expect(before.context.changedFiles).toContain('src/gone.ts');
+    expect(before.result.satisfied).toBe(true);
+
+    // 证据后删除：当前 mtime 启发式无法区分「验证前已删」与「验证后删了已验证文件」，同样判过。
+    // 钉住此边界：no_completion_without_verification 不是代码主体证明，业务完成须由
+    // 消费方同次受控执行与最终合并提交回执（mergeCommit）授权。
+    initGitRepo({
+      'src/a.ts': 'export const a = 1;\n',
+      'src/gone2.ts': 'export const g = 1;\n',
+    });
+    writeAgo('src/a.ts', 'export const a = 2;\n', 60_000, true);
+    writePassedRecord('test-before-delete.json', new Date(Date.now() - 5_000));
+    git('rm', '-q', '--', 'src/gone2.ts');
+    const after = await checkGitContext();
+    expect(after.context.changedFiles).toContain('src/gone2.ts');
+    expect(after.result.satisfied).toBe(true);
+  });
+
+  it('同路径验证后再次修改 → 证据过期 fail，点名该文件', async () => {
+    initGitRepo();
+    writeAgo('src/a.ts', 'export const a = 2;\n', 60_000, true);
+    writePassedRecord('test-then-edit.json', new Date(Date.now() - 30_000));
+    writeAgo('src/a.ts', 'export const a = 3;\n', 0, true);
+
+    const { result } = await checkGitContext();
+    expect(result.skipped).toBeUndefined();
+    expect(result.satisfied).toBe(false);
+    expect(result.evidence?.join('\n')).toContain('晚于证据的变更: src/a.ts');
+  });
+
+  it('启发式边界：验证执行期间改代码（mtime 早于证据落盘）仍判新鲜，不构成严格主体证明', async () => {
+    initGitRepo();
+    writeAgo('src/a.ts', 'export const a = 1;\n', 60_000);
+    // 验证启动后、结束前修改了代码：证据文件落盘 mtime 晚于代码 mtime
+    writeAgo('src/a.ts', 'export const a = 2;\n', 10_000, true);
+    writePassedRecord('test-overlapping-edit.json', new Date());
+
+    const { result } = await checkGitContext();
     expect(result.skipped).toBeUndefined();
     expect(result.satisfied).toBe(true);
   });

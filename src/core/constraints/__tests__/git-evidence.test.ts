@@ -112,6 +112,27 @@ describe('git 证据适配器（#87）', () => {
       expect(createGitEvidence(dir).headDirs()!.has('src/brand-new')).toBe(false);
     });
 
+    it('子目录 cwd 路径锚定：diff / untracked / headDirs 统一相对 projectPath，不与仓根相对路径混用', () => {
+      const repo = makeRepo({ stagedChange: false });
+      const sub = path.join(repo, 'src');
+      fs.writeFileSync(path.join(sub, 'existing.ts'), 'export const a = 2;\n');
+      execSync('git add src/existing.ts', { cwd: repo, stdio: 'pipe' });
+      fs.writeFileSync(path.join(sub, 'new.ts'), 'export const n = 1;\n');
+      // 仓内子目录之外的改动不应串进子目录 projectPath 的证据清单
+      fs.writeFileSync(path.join(repo, 'README.md'), '# outside\n');
+
+      const evidence = createGitEvidence(sub);
+      expect(splitFileNames(evidence.changedFileNames(true))).toEqual(['existing.ts']);
+      expect(splitFileNames(evidence.changedFileNames(false))).toEqual([]);
+      expect(splitFileNames(evidence.untrackedFileNames())).toEqual(['new.ts']);
+      expect(evidence.headDirs()!.has('nested')).toBe(true);
+      expect(evidence.headDirs()!.has('src/nested')).toBe(false);
+      expect(evidence.stagedDiff()).toContain('diff --git a/existing.ts b/existing.ts');
+
+      const context = buildConstraintContext({ projectPath: sub, staged: true });
+      expect(context.changedFiles).toEqual(['existing.ts', 'new.ts']);
+    });
+
     it('非 git 目录：diff 类证据为空串，headDirs 为 null（不重试、不抛错）', () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-git-evidence-'));
       const { runner, commands } = countingRunner();
@@ -136,7 +157,7 @@ describe('git 证据适配器（#87）', () => {
       // availability 与取值共用同一条 memo 记录：available + 取值只 spawn 一次
       expect(evidence.stagedDiff()).toBe('');
       expect(evidence.stagedDiffAvailable()).toBe(false);
-      expect(commands.filter(c => c === 'git diff --cached').length).toBe(1);
+      expect(commands.filter(c => c === 'git diff --cached --relative').length).toBe(1);
 
       const repo = makeRepo();
       const ok = createGitEvidence(repo);
@@ -237,9 +258,9 @@ describe('git 证据适配器（#87）', () => {
       expect(evidence.headDirs()).toEqual(dirs);
 
       expect(commands).toEqual([
-        'git diff --cached',
-        'git diff --cached --name-only',
-        'git diff --name-only',
+        'git diff --cached --relative',
+        'git diff --cached --name-only --relative',
+        'git diff --name-only --relative',
         'git ls-tree -r --name-only HEAD',
       ]);
       expect(new Set(commands).size).toBe(commands.length);
@@ -252,7 +273,7 @@ describe('git 证据适配器（#87）', () => {
       createGitEvidence(dir, runner).stagedDiff();
       createGitEvidence(dir, runner).stagedDiff();
 
-      expect(commands.filter(c => c === 'git diff --cached')).toHaveLength(2);
+      expect(commands.filter(c => c === 'git diff --cached --relative')).toHaveLength(2);
     });
   });
 
@@ -289,7 +310,7 @@ describe('git 证据适配器（#87）', () => {
       expect(calls).toContain('checker:changedFileNames');
       // 两侧各自需要同一份 staged 名单，合计只 spawn 一次
       expect(commands).toEqual([
-        'git diff --cached --name-only',
+        'git diff --cached --name-only --relative',
         "git ls-files --others --exclude-standard -- . ':!.harness'",
         'git ls-tree -r --name-only HEAD',
       ]);

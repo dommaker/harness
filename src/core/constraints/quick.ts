@@ -11,6 +11,7 @@ import type {
 } from '../../types/constraint';
 import type { MergedConstraintsConfig } from '../../types/project-config';
 import type { RunFactReport } from '../../types/run-facts';
+import type { TraceRecorder } from './checker';
 import { createRun } from '../run-facts/run';
 import { runConstraintChecks } from '../run-facts/constraint-run';
 
@@ -40,6 +41,14 @@ export interface CheckConstraintsOptions {
 export interface CollectConstraintFactsOptions extends CheckConstraintsOptions {
   /** 调用来源；缺省 library，HTTP/MCP Adapter 应传真实来源 */
   source?: RunFactReport['source'];
+  /**
+   * 可选 trace v2 记录器（ADR-0046）：传入后由 harness 在每条约束完成时直接写出
+   * schemaVersion=2 记录，携带本 run 的 runId/source 与五轴 execution/finding/reasonCode
+   * （兼容字段 result/skipReason 照旧写出），消费方无需再用 onTrace 手转 v1。
+   * 与 onTrace 相互独立、可同时传入；不传 = 不写 trace（缺省 no-op）。
+   * 注意：本选项仅属 collectConstraintFacts；checkConstraints/collectConstraints 签名不变。
+   */
+  traceRecorder?: TraceRecorder;
 }
 
 function createQuickRun(context: ConstraintContext, options?: CollectConstraintFactsOptions) {
@@ -48,6 +57,7 @@ function createQuickRun(context: ConstraintContext, options?: CollectConstraintF
     customConfig: options?.customConfig,
     onCheckResult: options?.onTrace,
     source: options?.source,
+    traceRecorder: options?.traceRecorder,
   });
 }
 
@@ -93,6 +103,12 @@ export async function collectConstraints(
 /**
  * 收集模式执行约束检查并返回版本化事实报告。
  * 只报告执行与检查结果，不产生业务放行结论。
+ *
+ * @param context 约束上下文
+ * @param options.source 调用来源（缺省 library）
+ * @param options.customConfig 可选，per-request 自定义约束配置；不传/null = 项目 merged config
+ * @param options.traceRecorder 可选 trace v2 记录器，由 harness 直接落盘带 runId/source 与五轴的记录
+ * @param options.onTrace 可选旧形状逐条回调（ConstraintResult），与 traceRecorder 并存
  */
 export async function collectConstraintFacts(
   context: ConstraintContext,

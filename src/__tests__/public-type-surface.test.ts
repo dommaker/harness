@@ -231,6 +231,7 @@ const PUBLISHED_ENTRY_TYPES: Record<string, string[]> = {
     'TraceAnomaly',
     'TraceCollectorConfig',
     'TraceFilter',
+    'TraceRecorder',
     'TraceSummary',
     'VerificationEvidence',
     'VerificationExecutionPath',

@@ -26,13 +26,23 @@ jest.mock('child_process', () => ({
   execSync: jest.fn(() => Buffer.from('')),
 }));
 
-// Mock checker：命令 per-run 构造 checker（harness#88），构造替身即控 checkConstraints 返回值
-const mockChecker = { checkConstraints: jest.fn() };
+// Mock checker：命令 per-run 构造 checker（harness#88），构造替身即控 runChecks 返回值
+import { constraintResultToFact } from '../../../core/run-facts/facts';
+import type { ConstraintCheckResult } from '../../../types/constraint';
+
+const mockChecker = { runChecks: jest.fn() };
 jest.mock('../../../core/constraints/checker', () => ({
   ConstraintChecker: jest.fn(function () {
     return mockChecker;
   }),
 }));
+
+function mockRunResult(result: ConstraintCheckResult): void {
+  mockChecker.runChecks.mockResolvedValue({
+    result,
+    items: [...result.errors, ...result.warnings].map(constraintResultToFact),
+  });
+}
 
 // 命令 per-run 锚根构造收集器（harness#139）：构造替身即拦截 trace 落盘
 jest.mock('../../../monitoring/traces', () => ({
@@ -83,7 +93,7 @@ describe('check 命令 skip 输出', () => {
   });
 
   it('skipped 单独列示，不计入 error 级通过条数；skipReason 随行列出（harness#182）', async () => {
-    mockChecker.checkConstraints.mockResolvedValue({
+    mockRunResult({
       passed: true,
       errors: [
         { id: 'law_pass', severity: 'error', satisfied: true, checkedAt: new Date(), constraint: fakeConstraint('law_pass', 'error') },
@@ -105,7 +115,7 @@ describe('check 命令 skip 输出', () => {
   });
 
   it('warning 级通过计数排除 skipped', async () => {
-    mockChecker.checkConstraints.mockResolvedValue({
+    mockRunResult({
       passed: true,
       errors: [],
       warnings: [
@@ -122,7 +132,7 @@ describe('check 命令 skip 输出', () => {
   });
 
   it('error 级「没查成」（reasonCode 非 ConventionAbsent）→ 不产出「已检查」结论，kind=fail（ADR-0044 假绿防线）', async () => {
-    mockChecker.checkConstraints.mockResolvedValue({
+    mockRunResult({
       passed: false,
       errors: [
         {
@@ -154,7 +164,7 @@ describe('check 命令 skip 输出', () => {
   });
 
   it('error 级约定未采用（ConventionAbsent）维持原 ok 语义（不阻断、不算未评估失败）', async () => {
-    mockChecker.checkConstraints.mockResolvedValue({
+    mockRunResult({
       passed: true,
       errors: [
         {

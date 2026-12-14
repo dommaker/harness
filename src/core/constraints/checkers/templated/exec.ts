@@ -7,12 +7,14 @@
  * （协议形状与 git hook / CI 同源）。
  *
  * 保护面（命令失控不拖死检查流程）：
- * - 超时：到点杀整个进程组（含 shell 的子孙进程）并判违规
+ * - 超时 / spawn 失败：到点杀整个进程组（含 shell 的子孙进程），抛带码故障
+ *   `CommandTimedOut` / `CommandSpawnFailed`（runner 归一为 execution='failed'，
+ *   与 shell 正常启动后的非零退出 finding='fail' 分开）
  * - 截断：stdout/stderr 各至多留 MAX_STREAM_CHARS，超出只记「已截断」标记
  *
- * 命令执行策略（D3 P0.5 Phase 1）：env.commandPolicy.readOnly = true 时不执行
- * 命令，返回三态 CheckSkip（原因由策略统一措辞）；普通模式经策略执行缝执行
- * （缺省真实 spawn 执行，语义如上；无策略 = 默认执行，库调用兼容）。
+ * 命令执行策略（D3 P0.5 Phase 1 + Phase 2）：本 checker 声明 `projectCommand`，
+ * read-only 下由 runner 在 evaluate 前统一产出 not_run + ReadOnlyPolicy（零执行）；
+ * 普通模式经策略执行缝执行（缺省真实 spawn 执行；无策略 = 默认执行，库调用兼容）。
  *
  * 参数：
  * - command（必填）：命令行（经 shell 执行，cwd = 项目根）
@@ -20,8 +22,8 @@
  */
 
 import {
+  ConstraintCheckFaultError,
   formatEvidence,
-  type CheckDetail,
   type ConstraintCheck,
   type TemplatedCheckerFactory,
 } from '../types';
@@ -60,25 +62,35 @@ export const execScript: TemplatedCheckerFactory = {
 
     return {
       id,
+      projectCommand: command,
       async evaluate(env) {
-        // read-only：不执行项目声明命令，三态 skipped（不计 pass/fail，不假绿）
         const policy = env.commandPolicy;
         if (policy?.readOnly) {
-          return { skip: true, reason: policy.skipReason(command), reasonCode: 'ReadOnlyPolicy' };
+          // 纯防御分支：正常策略分类只经 runner（在 evaluate 前依据 projectCommand 产出
+          // not_run + ReadOnlyPolicy，不扩 CheckerOutcome）；此处仅兜住绕过 runner 直调
+          // evaluate 的调用，保证零执行即抛，不作为正常 not_run 分类出口。
+          throw new ConstraintCheckFaultError('ConfigInvalid', policy.skipReason(command));
         }
         const result = await (policy ? policy.execute : runShellCommand)(command, env.projectPath, timeoutMs);
-        if (!result.timedOut && !result.spawnError && result.code === 0) return true;
+        if (!result.timedOut && !result.spawnError && result.code === 0) {
+          return { kind: 'pass', evidence: [] };
+        }
 
         const lines: string[] = [];
         for (const line of result.stderr.split('\n').filter(Boolean)) lines.push(`stderr: ${clip(line)}`);
         for (const line of result.stdout.split('\n').filter(Boolean)) lines.push(`stdout: ${clip(line)}`);
         const summary = failureReason(command, result, timeoutMs) +
           (result.truncated ? '（输出过长，已截断）' : '');
-        const detail: CheckDetail = {
-          pass: false,
-          evidence: formatEvidence(summary, lines),
-        };
-        return detail;
+        const evidence = formatEvidence(summary, lines);
+        // spawn/超时 = 执行通道故障（execution='failed'），不是对象违规（finding='fail'）；
+        // shell 正常启动后的非零退出（含 127）仍是对象 fail。
+        if (result.spawnError) {
+          throw new ConstraintCheckFaultError('CommandSpawnFailed', summary, evidence);
+        }
+        if (result.timedOut) {
+          throw new ConstraintCheckFaultError('CommandTimedOut', summary, evidence);
+        }
+        return { kind: 'fail', evidence };
       },
     };
   },

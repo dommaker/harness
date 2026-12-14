@@ -66,9 +66,9 @@ export const fileExists: TemplatedCheckerFactory = {
           if (rel !== undefined && !pathHit) missing.push(rel);
           if (globPattern !== undefined && hits.length === 0) missing.push(`${globPattern}（无匹配文件）`);
           if (missing.length > 0) {
-            return { pass: false, evidence: formatEvidence('必需文件不存在', missing) };
+            return { kind: 'fail', evidence: formatEvidence('必需文件不存在', missing) };
           }
-          return true;
+          return { kind: 'pass', evidence: [] };
         }
 
         // mustExist=false：任何目标存在即违规
@@ -77,9 +77,9 @@ export const fileExists: TemplatedCheckerFactory = {
           ...hits,
         ];
         if (present.length > 0) {
-          return { pass: false, evidence: formatEvidence('禁存文件存在', present) };
+          return { kind: 'fail', evidence: formatEvidence('禁存文件存在', present) };
         }
-        return true;
+        return { kind: 'pass', evidence: [] };
       },
     };
   },

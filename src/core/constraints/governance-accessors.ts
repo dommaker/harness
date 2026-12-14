@@ -49,8 +49,8 @@ export type ContextFilesResolution =
 /**
  * 分辨 governance.context_files 三态（语义见 ContextFilesResolution）
  *
- * 消费方约定：约束 checker 对前两态一律 skip（与 ADR-0001 存在性探测同构）；
- * init / 扫描类工具流的自动探测回落保留在调用方，不进本访问器。
+ * 消费方约定（Phase 2）：约束 checker 对 unconfigured 返回 not_applicable（ConventionAbsent），
+ * 对 enabled-empty 抛 ConfigInvalid 配置故障；init / 扫描类工具流的自动探测回落保留在调用方，不进本访问器。
  * 元素类型在此收口：脏配置（如 required_dirs: [1]）不得流入调用方 path.join。
  */
 export function resolveContextFiles(target: RunTarget): ContextFilesResolution {

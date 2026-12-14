@@ -11,13 +11,18 @@
  * 不经异常传播。
  */
 
+import * as path from 'path';
 import type { ConstraintCheckResult, ConstraintContext } from '../../types/constraint';
 import type { RunFactReport } from '../../types/run-facts';
 import type { RunContext } from './run';
-import { buildRunFactReport, constraintResultToFact } from './facts';
+import { buildRunFactReport } from './facts';
 
 export interface ConstraintRunRequest {
-  /** 约束上下文（operation 必填；projectPath 缺省 run 的项目根） */
+  /**
+   * 约束上下文（operation 必填；projectPath 缺省 = run 的项目根）。
+   * 若显式传入 projectPath，路径归一后必须与 run.projectPath 相同，否则抛配置错误
+   * （fail-closed：同一 run 的 GitEvidence/RunEnv 绑定单一项目根，禁止跨根错配取证）。
+   */
   context: ConstraintContext;
   /**
    * block = 首个 error 级查实违规即抛 ConstraintViolationError（check 语义）；
@@ -40,16 +45,27 @@ export async function runConstraintChecks(
   run: RunContext,
   request: ConstraintRunRequest
 ): Promise<ConstraintRunOutput> {
+  const requestedProjectPath = request.context.projectPath ?? run.projectPath;
+  if (path.relative(run.projectPath, requestedProjectPath) !== '') {
+    throw new Error(
+      `[harness] 约束运行项目根不匹配：run=${JSON.stringify(run.projectPath)}，` +
+      `context=${JSON.stringify(requestedProjectPath)}。` +
+      `同一 run 的 GitEvidence/RunEnv 绑定单一项目根，拒绝跨根取证；` +
+      `请为目标项目根单独调用 createRun。`
+    );
+  }
   const context: ConstraintContext = {
     ...request.context,
-    projectPath: request.context.projectPath ?? run.projectPath,
+    projectPath: run.projectPath,
   };
-  const result =
-    request.mode === 'collect'
-      ? await run.checker.collectConstraints(context, run.merged, run.evidence, run.runEnv)
-      : await run.checker.checkConstraints(context, run.merged, run.evidence, run.runEnv);
+  const { result, items } = await run.checker.runChecks(
+    context,
+    run.merged,
+    run.evidence,
+    run.runEnv,
+    request.mode === 'collect' ? 'collect' : 'block'
+  );
 
-  const items = [...result.errors, ...result.warnings].map(constraintResultToFact);
   return {
     result,
     report: buildRunFactReport({

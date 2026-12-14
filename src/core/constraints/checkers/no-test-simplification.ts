@@ -12,11 +12,11 @@
  *   文件头，归属缺失时无法证明该行不在测试文件
  *
  * 输入契约（harness#182）：声明 needs.stagedDiff——git 取证失败（非 git 仓库 /
- * 超 maxBuffer）时编排层产出带原因的 skipped，不再对空 diff 假 pass
+ * 超 maxBuffer）时编排层产出 unknown + EvidenceMissing，不再对空 diff 假 pass
  * （「检查器失效 ≠ 对象合规」）。catch 兜底只服务绕过编排层的直接 evaluate。
  */
 
-import { formatEvidence, type CheckDetail, type ConstraintCheck } from './types';
+import { formatEvidence, type CheckerOutcome, type ConstraintCheck } from './types';
 import type { ParsedDiffLine } from '../../../utils/diff-parse';
 import { errorMessage } from '../../../utils/error';
 import { projectSnapshotFor } from '../run-env';
@@ -95,9 +95,9 @@ function violations(lines: ParsedDiffLine[]): string[] {
   return out;
 }
 
-function failDetail(items: string[]): CheckDetail {
+function failDetail(items: string[]): CheckerOutcome {
   return {
-    pass: false,
+    kind: 'fail',
     evidence: formatEvidence(
       '检测到测试简化（净删除测试/断言或新增跳过/独占形态）；若是重命名或改写请保持删增配对，测试困难应解决而非绕过',
       items
@@ -105,22 +105,22 @@ function failDetail(items: string[]): CheckDetail {
   };
 }
 
-export const noTestSimplification: ConstraintCheck = {
+export const noTestSimplification = {
   id: 'no_test_simplification',
   needs: { evidence: ['stagedDiff'] },
   async evaluate(env) {
     try {
       // diff 解析经 run 级快照：同 run 内多条解析类约束共享同一解析
       const items = violations(projectSnapshotFor(env).parseDiff(await env.stagedDiff()));
-      return items.length > 0 ? failDetail(items) : true;
+      return items.length > 0 ? failDetail(items) : { kind: 'pass', evidence: [] };
     } catch (err) {
       // 输入不可得 = 未评估（fail-open 但不假 pass）：原因进结果面与 trace，可统计
       const reason = errorMessage(err);
       return {
-        skip: true,
-        reason: `staged diff 取证失败：${reason}`,
+        kind: 'unknown',
+        message: `staged diff 取证失败：${reason}`,
         reasonCode: 'EvidenceMissing',
       };
     }
   },
-};
+} satisfies ConstraintCheck;

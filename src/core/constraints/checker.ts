@@ -19,13 +19,19 @@ import {
 } from '../../types/constraint';
 import type { CommandExecutionPolicy } from '../../types/command-execution-policy';
 import type { ExecutionTrace } from '../../types/trace';
-import type { RunFactReport } from '../../types/run-facts';
-import { FAILURE_REASON_CODES } from '../../types/run-facts';
-import { constraintResultToFact } from '../run-facts/facts';
+import type { CheckFact, RunFactReport } from '../../types/run-facts';
+import { classifyCheckFault, classifyCheckOutcome, type CheckExecution } from '../run-facts/facts';
 import { CONSTRAINTS, isGateConstraint } from './definitions';
 import type { MergedConstraintsConfig } from '../../types/project-config';
 import { matchesTrigger } from './triggers';
-import { getConstraintCheck, buildCheckEnv, normalizeCheckOutcome, degradeForMissingInputs, type CheckOutcome } from './checkers';
+import {
+  ConstraintCheckFaultError,
+  getConstraintCheck,
+  buildCheckEnv,
+  normalizeCheckOutcome,
+  degradeForMissingInputs,
+  type CheckOutcome,
+} from './checkers';
 import { createGitEvidence, type GitEvidence } from './git-evidence';
 import { createRunEnv, type RunEnv } from './run-env';
 
@@ -100,37 +106,8 @@ export class ConstraintChecker {
     evidence?: GitEvidence,
     runEnv?: RunEnv
   ): Promise<ConstraintResult> {
-    // 检查前置条件（'skip' = 约定未采用/证据未接线：satisfied 置 true 但不计 pass/fail）
-    const outcome = normalizeCheckOutcome(
-      await this.checkPrecondition(constraint, context, evidence, runEnv)
-    );
-
-    if (outcome.skipped) {
-      return {
-        id: constraint.id,
-        severity: constraint.severity,
-        satisfied: true,
-        skipped: true,
-        skipReason: outcome.skipReason,
-        reasonCode: outcome.reasonCode,
-        constraint,
-        message: `约束 ${constraint.id} 跳过评估（${outcome.skipReason ?? '约定未采用或证据未接线'}）`,
-        checkedAt: new Date(),
-      };
-    }
-
-    const satisfied = outcome.satisfied;
-
-    return {
-      id: constraint.id,
-      severity: constraint.severity,
-      satisfied,
-      constraint,
-      message: satisfied ? undefined : constraint.message,
-      evidence: outcome.evidence.length > 0 ? outcome.evidence : undefined,
-      requiredAction: satisfied ? undefined : constraint.enforcement,
-      checkedAt: new Date(),
-    };
+    const outcome = await this.checkPrecondition(constraint, context, evidence, runEnv);
+    return classifyCheckOutcome(constraint, normalizeCheckOutcome(outcome)).legacy;
   }
 
   /**
@@ -138,16 +115,16 @@ export class ConstraintChecker {
    *
    * v2 行（ADR-0046）：除 v1 旧字段外，携带 schemaVersion=2、runId/source 与
    * 五轴 execution/finding/reasonCode——旧字段（result/skipReason）照旧写，
-   * 旧读取方在混合文件上行为不变。分类直接复用 constraintResultToFact；
-   * block 抛错发生在 recordTrace 之后，
-   * 已完成检查的 trace 全部落盘。
+   * 旧读取方在混合文件上行为不变。五轴直接取自 runner 已分类的 CheckFact，
+   * 不二次映射；block 抛错发生在 recordTrace 之后，已完成检查的 trace 全部落盘。
    */
   private recordTrace(
     constraint: Constraint,
-    checkResult: ConstraintResult,
+    checkExecution: CheckExecution,
     context: ConstraintContext
   ): void {
-    const { execution, finding } = constraintResultToFact(checkResult);
+    const { fact, legacy: checkResult } = checkExecution;
+    const { execution, finding } = fact;
     // 故障结果旧字段记 'skip'（ADR-0044：trace 记 skip 带故障详情，不进旧读取方
     // 的 pass/fail 分母）——v2 读取方看 execution='failed'，两口径不冲突
     const isFailure = execution === 'failed';
@@ -178,7 +155,7 @@ export class ConstraintChecker {
       source: this.traceRunMeta?.source,
       execution,
       finding,
-      reasonCode: checkResult.reasonCode,
+      reasonCode: fact.reasonCode,
       changedFilesCount: context.changedFiles ? context.changedFiles.length : undefined,
     });
   }
@@ -201,14 +178,16 @@ export class ConstraintChecker {
     runEnv?: RunEnv
   ): Promise<CheckOutcome> {
     if (!isGateConstraint(constraint)) {
-      throw new Error(
+      throw new ConstraintCheckFaultError(
+        'ConfigInvalid',
         `[harness] 约束 "${constraint.id}" (channel='${constraint.channel}') 不进入检查分发，` +
         `编排层过滤缺失，拒绝静默通过。`
       );
     }
     const impl = getConstraintCheck(constraint);
     if (!impl) {
-      throw new Error(
+      throw new ConstraintCheckFaultError(
+        'CheckerUnregistered',
         `[harness] 约束 "${constraint.id}" (channel='gate') 未注册 checker，拒绝静默通过。` +
         `请在 checkers/ 注册实现；拦不住的纪律规则标 channel: discipline 登记（harness 不执行），` +
         `流程承载的规则标 channel: workflow（ADR-0035）。`
@@ -232,7 +211,17 @@ export class ConstraintChecker {
       },
     }, run, this.commandPolicy);
 
-    // 输入契约（harness#182）：checker 声明的输入环境给不了 → 带原因的 skipped，
+    // 政策未执行（Phase 2）：exec 等声明了 projectCommand 的 checker 在 read-only 下
+    // 由 runner 在 evaluate 前统一产出 not_run，保证零执行、不假绿
+    if (this.commandPolicy?.readOnly && impl.projectCommand !== undefined) {
+      return {
+        skip: true,
+        reason: this.commandPolicy.skipReason(impl.projectCommand),
+        reasonCode: 'ReadOnlyPolicy',
+      };
+    }
+
+    // 输入契约（harness#182）：checker 声明的输入环境给不了 → unknown + EvidenceMissing，
     // 不进入 evaluate（「检查器失效 ≠ 对象合规」，不再对空证据假 pass / 无声 skip）
     const degraded = degradeForMissingInputs(impl, env);
     if (degraded) return degraded;
@@ -286,7 +275,7 @@ export class ConstraintChecker {
     evidence?: GitEvidence,
     runEnv?: RunEnv
   ): Promise<ConstraintCheckResult> {
-    return this.runAllConstraints(context, customConfig, evidence, runEnv, 'block');
+    return (await this.runChecks(context, customConfig, evidence, runEnv, 'block')).result;
   }
 
   /**
@@ -303,27 +292,25 @@ export class ConstraintChecker {
     evidence?: GitEvidence,
     runEnv?: RunEnv
   ): Promise<ConstraintCheckResult> {
-    return this.runAllConstraints(context, customConfig, evidence, runEnv, 'collect');
+    return (await this.runChecks(context, customConfig, evidence, runEnv, 'collect')).result;
   }
 
   /**
-   * checkConstraints / collectConstraints 的共享检查体；
-   * mode='block' 首个 error 级违规即抛，mode='collect' 全量跑完不抛
+   * 约束 runner 单循环：每条检查只分类一次，同时产出 CheckFact 与旧 ConstraintResult。
    *
-   * 每条检查隔离（ADR-0044）：checker 执行抛错 / 注册表闭环错不向上传播——
-   * 收进带 reasonCode（CheckerException/ConfigInvalid/CheckerUnregistered）的
-   * 故障结果（satisfied=false + error，与对象违规的 message+evidence 分离），
-   * trace 记 skip（skipReason 带故障详情，不进 pass/fail 率分母）。block 模式对
-   * 故障结果同样不 throw ConstraintViolationError（那是查实违规的契约出口，
-   * #119 语义不动）：故障以 passed=false + executionSuccessful=false 的事实面表达。
+   * - mode='block' 首个 error 级查实违规（completed + fail）即抛 ConstraintViolationError，
+   *   未轮到的约束不生成任何 item（无 FailFastStopped 幽灵项）；
+   * - checker 异常 / 配置与注册表故障 → failed（不抛，不中断同 run 其余检查）；
+   * - read-only 政策未执行 → not_run；缺输入 / 同刻等未评估 → unknown；
+   * - trigger 未命中不进入循环、不生成 item；v2 trace 与 onTrace 在 block 抛错前逐条发出。
    */
-  private async runAllConstraints(
+  async runChecks(
     context: ConstraintContext,
     customConfig: MergedConstraintsConfig | null | undefined,
     evidence: GitEvidence | undefined,
     runEnv: RunEnv | undefined,
     mode: 'block' | 'collect'
-  ): Promise<ConstraintCheckResult> {
+  ): Promise<{ result: ConstraintCheckResult; items: CheckFact[] }> {
     // git 证据 = 本 run 独占的 adapter 实例（工单 18 → #87）
     const projectPath = context.projectPath || process.cwd();
     const run = evidence ?? createGitEvidence(projectPath);
@@ -336,6 +323,7 @@ export class ConstraintChecker {
       passed: true,
       warningCount: 0,
     };
+    const items: CheckFact[] = [];
 
     const applicable = this.findApplicableConstraints(context, customConfig);
     // block 抛错前已收进的故障结果：随 ConstraintViolationError 带出，异常路径不丢诊断
@@ -347,41 +335,45 @@ export class ConstraintChecker {
     for (const severity of ['error', 'warning'] as const) {
       const bucket = severity === 'error' ? result.errors : result.warnings;
       for (const constraint of applicable[severity === 'error' ? 'errors' : 'warnings']) {
-        let checkResult: ConstraintResult;
+        let execution: CheckExecution;
         try {
-          checkResult = await this.check(constraint, context, run, env);
+          const outcome = await this.checkPrecondition(constraint, context, run, env);
+          execution = classifyCheckOutcome(constraint, normalizeCheckOutcome(outcome));
         } catch (error) {
           // 每条检查隔离：工具/配置故障收成事实面，不中断本 run 的其余检查
-          checkResult = this.crashResult(constraint, error);
+          execution = classifyCheckFault(constraint, error);
         }
+        const { fact, legacy: checkResult } = execution;
+        items.push(fact);
         bucket.push(checkResult);
-        this.recordTrace(constraint, checkResult, context);
+        this.recordTrace(constraint, execution, context);
         this.onCheckResult?.(checkResult);
 
-        if (!checkResult.satisfied) {
+        if (fact.execution === 'failed') {
           if (severity === 'error') {
             result.passed = false;
-            // 故障结果（工具/配置故障，FAILURE_REASON_CODES）不走
-            // ConstraintViolationError——那是查实违规的契约出口（#119 语义不动）；
-            // 故障以 passed=false + executionSuccessful=false 的事实面表达，
-            // 不中断本 run 其余检查（ADR-0044）
-            const isToolFailure =
-              checkResult.reasonCode !== undefined &&
-              FAILURE_REASON_CODES.includes(checkResult.reasonCode);
-            if (mode === 'block' && !isToolFailure) {
+            faultsSoFar.push(checkResult);
+          } else {
+            result.warningCount++;
+          }
+          continue;
+        }
+
+        if (fact.finding === 'fail') {
+          if (severity === 'error') {
+            result.passed = false;
+            if (mode === 'block') {
               throw new ConstraintViolationError(checkResult, faultsSoFar);
-            }
-            if (isToolFailure) {
-              faultsSoFar.push(checkResult);
             }
           } else {
             result.warningCount++;
           }
-        } else if (
+          continue;
+        }
+
+        if (
           severity === 'error' &&
-          checkResult.skipped &&
-          checkResult.reasonCode &&
-          checkResult.reasonCode !== 'ConventionAbsent'
+          (fact.execution === 'not_run' || fact.finding === 'unknown')
         ) {
           // 假绿修复（ADR-0044）：required（error 级）项「没查成」（unknown/not_run）
           // 不再保持 passed=true——ConventionAbsent（约定未采用）不受影响
@@ -390,33 +382,7 @@ export class ConstraintChecker {
       }
     }
 
-    return result;
-  }
-
-  /**
-   * checker 执行异常 → 故障结果（ADR-0044：工具/配置故障与对象违规分开）
-   *
-   * satisfied=false（不放行）+ reasonCode（故障组）+ error（详情）；
-   * 不置 skipped——skipped 保留给「未评估」三态，故障是「评估动作本身失败」。
-   */
-  private crashResult(constraint: Constraint, error: unknown): ConstraintResult {
-    const detail = error instanceof Error ? error.message : String(error);
-    const reasonCode =
-      /未注册/.test(detail)
-        ? 'CheckerUnregistered'
-        : /不进入检查分发/.test(detail)
-          ? 'ConfigInvalid'
-          : 'CheckerException';
-    return {
-      id: constraint.id,
-      severity: constraint.severity,
-      satisfied: false,
-      reasonCode,
-      error: detail,
-      constraint,
-      message: `约束 ${constraint.id} 检查器故障（${reasonCode}）：${detail}`,
-      checkedAt: new Date(),
-    };
+    return { result, items };
   }
 
 }

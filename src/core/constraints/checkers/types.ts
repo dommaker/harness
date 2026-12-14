@@ -7,8 +7,34 @@
 
 import type { ConstraintContext } from '../../../types/constraint';
 import type { CommandExecutionPolicy } from '../../../types/command-execution-policy';
-import type { ReasonCode } from '../../../types/run-facts';
+import type {
+  FailureReasonCode,
+  NotApplicableReasonCode,
+  ReasonCode,
+  UnknownReasonCode,
+} from '../../../types/run-facts';
 import { createRunEnv, type RunEnv } from '../run-env';
+
+/**
+ * 带机器可读原因码的检查故障（Phase 2：替代中文正则猜分类与 ConfigInvalid 借 skip 表达）
+ *
+ * 工具/配置/执行通道故障与对象违规（CheckerOutcome.kind='fail'）分开：
+ * runner 捕获后归一为 CheckFact execution='failed'（不置 finding/severity），
+ * 并投影旧 ConstraintResult（satisfied=false + reasonCode + error）。
+ */
+export class ConstraintCheckFaultError extends Error {
+  /** 故障原因码（execution='failed' 组） */
+  readonly reasonCode: FailureReasonCode;
+  /** 故障附带的诊断证据行（如命令截断输出；缺省空数组） */
+  readonly evidence: string[];
+
+  constructor(reasonCode: FailureReasonCode, message: string, evidence: string[] = []) {
+    super(message);
+    this.name = 'ConstraintCheckFaultError';
+    this.reasonCode = reasonCode;
+    this.evidence = evidence;
+  }
+}
 
 /**
  * 检查环境：一次 run 内共享的观察面与证据提供者（ADR-0023 决策 1）
@@ -39,9 +65,9 @@ export interface CheckEnv extends RunEnv {
   /**
    * 命令执行策略（D3 P0.5 Phase 1；可选成员，缺省 = 默认执行）
    *
-   * 由编排层（ConstraintChecker 构造注入）挂上：readOnly = true 时 exec 模板
-   * checker 不执行 params.command，返回三态 skipped（skipReason 策略统一措辞）。
-   * 手写 env 不携带 = 默认执行（库调用兼容）。
+   * 由编排层（ConstraintChecker 构造注入）挂上：readOnly = true 时 runner 在
+   * evaluate 前对声明了 `projectCommand` 的 checker 统一产出 not_run + ReadOnlyPolicy
+   * （零执行）。手写 env 不携带 = 默认执行（库调用兼容）。
    */
   commandPolicy?: CommandExecutionPolicy;
 }
@@ -103,11 +129,28 @@ export function buildCheckEnv(
 }
 
 /**
+ * 内置 checker 判别联合输出（Phase 2 收窄）
+ *
+ * - pass / fail：已完成评估，`evidence` 为自描述证据行（string[]）；
+ *   `pass` 带非空 evidence = 不判违规的提示（hints），`fail` = 查实对象违规。
+ * - not_applicable：约定未采用（`ConventionAbsent`），不阻断且不计入未评估失败。
+ * - unknown：评估动作完成但无法判定（`EvidenceMissing` / `ChangedFilesNotWired` / `MtimeTie`），
+ *   required 项不保持通过。
+ *
+ * 配置/工具故障（如 `ConfigInvalid`）不混入本联合：抛 `ConstraintCheckFaultError`；
+ * read-only 政策未执行由 runner 在 evaluate 前统一产出 `not_run`。
+ */
+export type CheckerOutcome =
+  | { kind: 'pass'; evidence: string[] }
+  | { kind: 'fail'; evidence: string[] }
+  | { kind: 'not_applicable'; reasonCode: NotApplicableReasonCode; message: string }
+  | { kind: 'unknown'; reasonCode: UnknownReasonCode; message: string };
+
+/**
  * 带原因的跳过（harness#182）
  *
- * 「检查器失效 / 输入不可得 / 约定未采用」≠「对象合规」：未评估必须显式、有声、
- * 可统计。reason 自描述（可直接给人看），经 NormalizedOutcome.skipReason 落到
- * ConstraintResult、CLI 跳过清单与 trace；编排层只透传，不参与解释内容。
+ * @deprecated 新内置 checker 请返回 `CheckerOutcome` 的 `not_applicable` / `unknown`
+ * 分支；本形状仅为外部旧式 SDK checker 兼容保留，`normalizeCheckOutcome` 仍归一它。
  */
 export interface CheckSkip {
   skip: true;
@@ -124,24 +167,18 @@ export interface CheckSkip {
 }
 
 /**
- * 检查结果三态（ADR-0001 存在性探测 / flag 未接线）：
- * - true = 满足（pass）
- * - false = 违反（fail）
- * - 'skip' = 未评估（等价 CheckSkip 的无原因旧形状），不计 pass/fail
- * - CheckSkip = 未评估 + 原因（harness#182，进结果面与 trace）
- * - CheckDetail = 判定 + 证据行（harness#119）
+ * 检查结果联合：内置 `CheckerOutcome` + 旧公共 SDK 兼容输入。
+ *
+ * @deprecated 新 checker 实现请标注返回 `CheckerOutcome`；`boolean | 'skip' | CheckSkip |
+ * CheckDetail` 旧分支仅为兼容外部已发布 SDK 消费方保留，由 `normalizeCheckOutcome` 统一归一。
  */
-export type CheckOutcome = boolean | 'skip' | CheckSkip | CheckDetail;
+export type CheckOutcome = CheckerOutcome | boolean | 'skip' | CheckSkip | CheckDetail;
 
 /**
  * 带证据的检查结果（harness#119）
  *
- * 动机：只回布尔时，fail 的具体原因（哪个文件没登记）在 CLI 与 trace 两头都落脚不了，
- * 一条恒红的约束无法被诊断。证据行由 checker 自行措辞（自描述、可直接给人看），
- * 编排层只负责透传与打印，不参与解释内容。
- *
- * `pass: true` + 非空 evidence = 「满足但有提示」：不进 pass/fail 统计口径，
- * 仅作为可观测输出（如仓库级文档漂移——与本次变更无因果，不该判违规）。
+ * @deprecated 新内置 checker 请返回 `CheckerOutcome`（`{ kind: 'pass' | 'fail', evidence }`）；
+ * 本形状仅为兼容外部旧式 SDK checker 保留，`normalizeCheckOutcome` 仍归一它。
  */
 export interface CheckDetail {
   /** false = 违反；true = 满足 */
@@ -178,16 +215,31 @@ export function formatEvidence(summary: string, items: string[]): string[] {
 }
 
 /**
- * 归一 CheckOutcome（boolean | 'skip' | CheckDetail）为统一形状
+ * 归一 CheckerOutcome 与旧公共 SDK 输入（boolean | 'skip' | CheckSkip | CheckDetail）
+ * 为统一形状 NormalizedOutcome。
  *
  * skip 恒不携带证据：未评估的约束不得留下证据行（否则统计侧会把「没查」读成「查出问题」）。
+ * 注意：本函数只做形状归一；故障（ConstraintCheckFaultError）由 runner 捕获映射为
+ * execution='failed'，read-only 由 runner 在 evaluate 前映射为 not_run。
  */
 export function normalizeCheckOutcome(outcome: CheckOutcome): NormalizedOutcome {
+  if (typeof outcome === 'boolean') return { satisfied: outcome, skipped: false, evidence: [] };
   if (outcome === 'skip') {
     // 裸 'skip' 旧形状 = 存在性探测（约定未采用）的兼容路径
     return { satisfied: true, skipped: true, evidence: [], reasonCode: 'ConventionAbsent' };
   }
-  if (typeof outcome === 'boolean') return { satisfied: outcome, skipped: false, evidence: [] };
+  if ('kind' in outcome) {
+    if (outcome.kind === 'pass' || outcome.kind === 'fail') {
+      return { satisfied: outcome.kind === 'pass', skipped: false, evidence: outcome.evidence };
+    }
+    return {
+      satisfied: true,
+      skipped: true,
+      evidence: [],
+      skipReason: outcome.message,
+      reasonCode: outcome.reasonCode,
+    };
+  }
   if ('skip' in outcome) {
     return {
       satisfied: true,
@@ -237,14 +289,14 @@ export function findMissingInputs(check: ConstraintCheck, env: CheckEnv): string
 }
 
 /**
- * 输入契约降级（harness#182）：缺输入 → 带原因的 CheckSkip；齐备 → null
+ * 输入契约降级（harness#182 / Phase 2）：缺输入 → `unknown` + `EvidenceMissing`；齐备 → null
  *
  * 编排层（checker.ts）的唯一降级口。
  */
-export function degradeForMissingInputs(check: ConstraintCheck, env: CheckEnv): CheckSkip | null {
+export function degradeForMissingInputs(check: ConstraintCheck, env: CheckEnv): CheckerOutcome | null {
   const missing = findMissingInputs(check, env);
   return missing.length > 0
-    ? { skip: true, reason: missing.join('；'), reasonCode: 'EvidenceMissing' }
+    ? { kind: 'unknown', reasonCode: 'EvidenceMissing', message: missing.join('；') }
     : null;
 }
 
@@ -256,7 +308,17 @@ export interface ConstraintCheck {
   id: string;
   /** 输入契约（harness#182）：声明即由编排层保证，缺输入不进入 evaluate */
   needs?: CheckInputNeeds;
-  /** 检查主体：true = 满足；false = 违反；'skip'/CheckSkip = 未评估；CheckDetail = 判定 + 证据行 */
+  /**
+   * 本 checker 将执行的项目 YAML 声明命令（如 exec 模板的 params.command）。
+   * 声明后由 runner 在 read-only 策略下于 evaluate 前统一拦截为 not_run + ReadOnlyPolicy，
+   * 保证零执行；未声明 = 不执行项目声明命令。
+   */
+  projectCommand?: string;
+  /**
+   * 检查主体：返回 `CheckerOutcome`（内置标准）；旧式 SDK 实现返回
+   * boolean / 'skip' / CheckSkip / CheckDetail 仍由 `normalizeCheckOutcome` 兼容归一。
+   * 工具/配置故障抛 `ConstraintCheckFaultError`。
+   */
   evaluate(env: CheckEnv): Promise<CheckOutcome> | CheckOutcome;
 }
 

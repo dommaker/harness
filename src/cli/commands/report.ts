@@ -8,12 +8,14 @@ import chalk from 'chalk';
 import * as fs from 'fs/promises';
 import { createRun } from '../../core/run-facts/run';
 import { runConstraintChecks } from '../../core/run-facts/constraint-run';
+import { isPolicySkippedFact, isUnevaluatedFact } from '../../core/run-facts/facts';
 import { createTraceRecorder } from '../../bootstrap/bootstrap';
 import {
   formatCommandPlan,
   planCommandsFromConstraints,
 } from '../../core/command-execution-policy';
 import type { ConstraintContext } from '../../types/constraint';
+import type { CheckFact, ViolationFact } from '../../types/run-facts';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
 import { isCIEnvironment } from '../ci-policy';
 
@@ -114,41 +116,44 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
   // 统一事实层执行（ADR-0044）：与 check 命令同一 createRun 装配链。
   const { result, report: factReport } = await runConstraintChecks(run, { context, mode: 'collect' });
 
-  const allResults = [...result.errors, ...result.warnings];
-  // 分母自洽（review 回修）：total = 本次真正进入评估的约束数（trigger 未命中不进
-  // total——不制造 N/A、无归属桶的幽灵分母；与 facts.ts「trigger 未命中无 item」
-  // 同口径）。errors/warnings 同步收窄为命中数：total = errors + warnings =
-  // passed + failed + warningViolations + skipped，全绿过滤场景 passed === total。
-  const totalConstraints = allResults.length;
-  const failedErrors = result.errors.filter(r => !r.satisfied && !r.skipped);
-  const failedWarnings = result.warnings.filter(r => !r.satisfied && !r.skipped);
-  const skippedResults = allResults.filter(r => r.skipped);
+  // Phase 2：统计唯一来源 = factReport.items；旧 result 仅供 severity/skipReason 等人读展示。
+  // 工具故障（execution='failed'）只体现在 run.executionSuccessful=false，不混入对象违规。
+  const items = factReport.items;
+  const legacyById = new Map([...result.errors, ...result.warnings].map(r => [r.id, r]));
+  // 分母自洽：total = 本次 trigger 命中的约束数（trigger 未命中无 item）。
+  const totalConstraints = items.length;
+  const isErrorViolation = (f: CheckFact): f is ViolationFact => f.required && f.finding === 'fail';
+  const isWarningViolation = (f: CheckFact): f is ViolationFact => !f.required && f.finding === 'fail';
+  const failedErrors = items.filter(isErrorViolation);
+  const failedWarnings = items.filter(isWarningViolation);
+  const skippedResults = items.filter(isUnevaluatedFact);
 
-  const violations = [...failedErrors, ...failedWarnings].map(r => ({
-    id: r.id,
-    severity: r.severity,
-    message: r.message || r.error || '',
+  const violations = [...failedErrors, ...failedWarnings].map(fact => ({
+    id: fact.ruleId,
+    severity: legacyById.get(fact.ruleId)?.severity ?? fact.severity,
+    message: fact.message || legacyById.get(fact.ruleId)?.error || '',
   }));
 
-  // passed 只数「真正评估且满足」的条数（ADR-0044 假绿修复）：skipped——无论
-  // 约定未采用（not_applicable）还是没查成（unknown/not_run）——都不计入通过；
-  // 故障结果（satisfied=false + error）自然落在通过数之外。
-  // read-only 的 skipped/skippedConstraints 字段集合照旧（本票形状契约）。
-  const passedCount = allResults.filter(r => !r.skipped && r.satisfied).length;
+  // passed 只数 finding='pass'（真正评估且满足）的条数（ADR-0044 假绿修复）：
+  // not_applicable / unknown / not_run / failed 都不计入通过。
+  const passedCount = items.filter(f => f.finding === 'pass').length;
   const reportData: ReportData = {
     timestamp: new Date().toISOString(),
     projectPath,
     constraints: {
       total: totalConstraints,
-      errors: result.errors.length,
-      warnings: result.warnings.length,
+      errors: items.filter(f => f.required).length,
+      warnings: items.filter(f => !f.required).length,
       passed: passedCount,
       failed: failedErrors.length,
       warningViolations: failedWarnings.length,
       ...(options.readOnly
         ? {
             skipped: skippedResults.length,
-            skippedConstraints: skippedResults.map(r => ({ id: r.id, skipReason: r.skipReason })),
+            skippedConstraints: skippedResults.map(fact => ({
+              id: fact.ruleId,
+              skipReason: legacyById.get(fact.ruleId)?.skipReason ?? fact.message,
+            })),
           }
         : {}),
       violations,
@@ -191,7 +196,9 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
   // （退出 2，必需验证未完成，见 2026-12-12 评估 §5.6）
   if (options.readOnly) {
     const planSources = new Set(commandPlan.map(p => p.source));
-    const policySkipped = skippedResults.filter(r => planSources.has(r.id));
+    const policySkipped = skippedResults.filter(
+      f => isPolicySkippedFact(f) && planSources.has(f.ruleId)
+    );
     if (policySkipped.length > 0) {
       return {
         kind: isCIEnvironment() ? 'incomplete' : 'skip',

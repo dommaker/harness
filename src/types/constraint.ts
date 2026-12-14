@@ -141,14 +141,15 @@ export interface ConstraintResult {
   skipReason?: string;
 
   /**
-   * 机器可读原因码（ADR-0044；skip/故障分类的唯一口径）
+   * 机器可读原因码（ADR-0044；runner 分类投影到旧结果面的唯一口径）
    *
    * - ConventionAbsent = 约定未采用（not_applicable，不阻断、不算未评估失败）
    * - EvidenceMissing / ChangedFilesNotWired / MtimeTie = 无法判定（unknown）：
    *   required（error 级）项据此不再保持 passed=true（假绿修复）
    * - ReadOnlyPolicy = 策略拒绝执行（not_run）
-   * - CheckerException / ConfigInvalid / CheckerUnregistered = 工具/配置故障
-   *   （与对象违规分开：satisfied=false 但非「查实违规」）
+   * - CheckerException / ConfigInvalid / CheckerUnregistered / CommandSpawnFailed /
+   *   CommandTimedOut = 工具/配置/执行通道故障（与对象违规分开：satisfied=false
+   *   但非「查实违规」；Phase 2 起由 ConstraintCheckFaultError 带码抛出，不再借 skip 表达）
    */
   reasonCode?: ReasonCode;
 
@@ -169,9 +170,9 @@ export interface ConstraintResult {
   /**
    * 证据行（harness#119）
    *
-   * checker 经 CheckDetail 返回的具体判定依据（如未登记的文件路径）。
-   * 违规时随 message 一并展示；满足但非空时为「提示」（不进 pass/fail 统计）。
-   * skip 恒为空——未评估不得留下证据行。
+   * checker 经 CheckerOutcome（或旧 CheckDetail）返回的具体判定依据（如未登记的文件路径）。
+   * 违规时随 message 一并展示；满足但非空时为「提示」（不进 pass/fail 统计）；
+   * 故障时携带执行通道诊断。skip 恒为空——未评估不得留下证据行。
    */
   evidence?: string[];
 

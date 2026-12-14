@@ -15,6 +15,7 @@
 
 import type { Constraint } from '../../../types/constraint';
 import type { ConstraintCheck } from './types';
+import { ConstraintCheckFaultError } from './types';
 import { getAllConstraints, isGateConstraint } from '../definitions';
 
 import { noCompletionWithoutVerification } from './no-completion-without-verification';
@@ -106,7 +107,8 @@ export function getConstraintCheck(idOrConstraint: string | Constraint): Constra
     const templateId = idOrConstraint.checker;
     const factory = templateId ? TEMPLATES.get(templateId) : undefined;
     if (!factory) {
-      throw new Error(
+      throw new ConstraintCheckFaultError(
+        'CheckerUnregistered',
         `[harness] 约束注册表闭环校验失败：应用层约束 "${idOrConstraint.id}" 引用的 checker 模板 ` +
         `"${templateId ?? '（未填写）'}" 未注册。请在 checkers/templated/ 中实现并注册。`
       );
@@ -117,6 +119,7 @@ export function getConstraintCheck(idOrConstraint: string | Constraint): Constra
 }
 
 export {
+  ConstraintCheckFaultError,
   buildCheckEnv,
   normalizeCheckOutcome,
   findMissingInputs,
@@ -127,6 +130,7 @@ export type {
   ConstraintCheck,
   TemplatedCheckerFactory,
   CheckEnv,
+  CheckerOutcome,
   CheckOutcome,
   CheckDetail,
   CheckSkip,

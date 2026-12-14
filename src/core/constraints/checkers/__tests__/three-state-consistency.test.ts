@@ -1,13 +1,10 @@
 /**
- * context_files 三态对照测试（工单 84）
+ * context_files 三态对照测试（工单 84 / Phase 2）
  *
  * 同一组 fixture 同时跑 context_doc_sync 与 docs_freshness 两条约束，
- * 钉死 triage 裁决口径：未配置 / enabled 但无目标 → 约束 checker 一律 skip
- * （ADR-0001 存在性探测同构）；enabled 且非空 → 两条约束按同一组 dirs
- * 评估且判定一致。
- *
- * 附带 docs_freshness 评估段的行为变更钉子：enabled 但无目标 → skip，
- * 不再静默放行（此前返回 true）。
+ * 钉死 triage 裁决口径：未配置 / enabled:false → 双双 not_applicable（ConventionAbsent）；
+ * enabled 但无目标 → 双双抛 ConfigInvalid 类型化故障（不借 skip 表达）；
+ * enabled 且非空 → 两条约束按同一组 dirs 评估且判定一致。
  * 项目根由 src/test-setup/project-fixture 声明式构造（回收仍走 mkdtemp-cleanup）。
  */
 
@@ -15,6 +12,7 @@ import { describe, it, expect } from '@jest/globals';
 import { contextDocSync } from '../context-doc-sync';
 import { docsFreshness } from '../docs-freshness';
 import { buildCheckEnv, normalizeCheckOutcome, type CheckOutcome } from '../types';
+import { ConstraintCheckFaultError } from '../types';
 import { collectSourceFiles } from '../../../../test-setup/source-files';
 import { createProjectFixture } from '../../../../test-setup/project-fixture';
 import type { ConstraintContext } from '../../../../types/constraint';
@@ -88,21 +86,20 @@ describe('context_files 三态对照 — context_doc_sync vs docs_freshness（�
     await expectBoth(setupDir('disabled', { configYml: CTX_FILES(false, ['src']) }), 'skip');
   });
 
-  it('enabled 但 required_dirs 缺失（约定已立但无目标）→ 双双 skip', async () => {
-    await expectBoth(setupDir('no-dirs', { configYml: CTX_FILES(true) }), 'skip');
-  });
-
-  it('enabled 但 required_dirs 为空数组 → 双双 skip', async () => {
-    await expectBoth(setupDir('empty-dirs', { configYml: CTX_FILES(true, []) }), 'skip');
-  });
-
-  it('enabled 但 required_dirs 含非字符串项（脏配置）→ 双双 skip 而非抛错', async () => {
-    await expectBoth(
-      setupDir('dirty-dirs', {
-        configYml: 'governance:\n  context_files:\n    enabled: true\n    required_dirs: [1, null]\n',
-      }),
-      'skip'
-    );
+  it.each([
+    ['no-dirs', CTX_FILES(true)],
+    ['empty-dirs', CTX_FILES(true, [])],
+    ['dirty-dirs', 'governance:\n  context_files:\n    enabled: true\n    required_dirs: [1, null]\n'],
+  ])('enabled 但无目标（%s）→ 双双抛 ConfigInvalid 故障（不借 skip 表达）', async (name, configYml) => {
+    const dir = setupDir(name, { configYml });
+    await expect(Promise.resolve(evalContextDocSync(dir))).rejects.toMatchObject({
+      name: 'ConstraintCheckFaultError',
+      reasonCode: 'ConfigInvalid',
+    });
+    await expect(evalDocsFreshness(dir)).rejects.toMatchObject({
+      name: 'ConstraintCheckFaultError',
+      reasonCode: 'ConfigInvalid',
+    });
   });
 
   it('enabled 且非空 + CONTEXT.md 齐全 → 双双 pass（同一组 dirs 同一判定）', async () => {
@@ -123,37 +120,35 @@ describe('context_files 三态对照 — context_doc_sync vs docs_freshness（�
   });
 });
 
-describe('docs_freshness 评估段 skip 行为变更（工单 84：约定已立但无目标不再静默放行）', () => {
-  it('doc_freshness.checks 已配 + enabled 但 required_dirs 缺失 → ConfigInvalid skip', async () => {
-    const dir = setupDir('checks-plus-empty', {
-      configYml:
-        'governance:\n  doc_freshness:\n    checks:\n      - type: changelog_version\n  context_files:\n    enabled: true\n',
-    });
-    const outcome = normalizeCheckOutcome(await evalDocsFreshness(dir));
-    expect(outcome.skipped).toBe(true);
-    expect(outcome.skipReason).toContain('required_dirs 为空');
-    // 配置故障（故障组），不是 ConventionAbsent：事实层 execution='failed'，
-    // 进集成健康修复面（review 回修）
-    expect(outcome.reasonCode).toBe('ConfigInvalid');
+describe('docs_freshness 评估段配置故障（工单 84 + Phase 2：类型化 ConfigInvalid，不借 skip）', () => {
+  const expectConfigInvalid = async (dir: string) => {
+    const err = await Promise.resolve(evalDocsFreshness(dir)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConstraintCheckFaultError);
+    expect((err as ConstraintCheckFaultError).reasonCode).toBe('ConfigInvalid');
+    expect((err as Error).message).toContain('required_dirs 为空');
+  };
+
+  it('doc_freshness.checks 已配 + enabled 但 required_dirs 缺失 → 抛 ConfigInvalid 故障', async () => {
+    await expectConfigInvalid(
+      setupDir('checks-plus-empty', {
+        configYml:
+          'governance:\n  doc_freshness:\n    checks:\n      - type: changelog_version\n  context_files:\n    enabled: true\n',
+      })
+    );
   });
 
-  it('enabled 但空 + CAPABILITIES.md 健康 → ConfigInvalid skip', async () => {
-    const dir = setupDir('caps-healthy', {
-      configYml: CTX_FILES(true),
-      files: ['src/module.ts'],
-      capabilitiesBody: `${TABLE_HEAD}| module | src/module.ts | module |`,
-    });
-    const outcome = normalizeCheckOutcome(await evalDocsFreshness(dir));
-    expect(outcome.skipped).toBe(true);
-    expect(outcome.skipReason).toContain('required_dirs 为空');
-    expect(outcome.reasonCode).toBe('ConfigInvalid');
+  it('enabled 但空 + CAPABILITIES.md 健康 → 抛 ConfigInvalid 故障', async () => {
+    await expectConfigInvalid(
+      setupDir('caps-healthy', {
+        configYml: CTX_FILES(true),
+        files: ['src/module.ts'],
+        capabilitiesBody: `${TABLE_HEAD}| module | src/module.ts | module |`,
+      })
+    );
   });
 
   it('enabled 但空且无其他 freshness 目标 → 仍是 ConfigInvalid（存在性探测不因 enabled-empty 吞成未采用）', async () => {
-    const dir = setupDir('only-enabled-empty', { configYml: CTX_FILES(true) });
-    const outcome = normalizeCheckOutcome(await evalDocsFreshness(dir));
-    expect(outcome.skipped).toBe(true);
-    expect(outcome.reasonCode).toBe('ConfigInvalid');
+    await expectConfigInvalid(setupDir('only-enabled-empty', { configYml: CTX_FILES(true) }));
   });
 
   it('enabled 但空 + CAPABILITIES.md 幽灵条目 → 仍 fail（Step 1 文件表判定不因 context_files 受影响）', async () => {

@@ -88,25 +88,25 @@ describe('governance_presence checker', () => {
   it('新模型：AGENTS.md 有非空 PRESERVE:governance 段 → pass', async () => {
     writeConfig();
     fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), `# AGENTS.md\n\n${GOVERNANCE_BLOCK}\n`);
-    expect(await governancePresence.evaluate(makeEnv(tempDir))).toBe(true);
+    expect(await governancePresence.evaluate(makeEnv(tempDir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('旧模型豁免：CLAUDE.md 有 Governance Rules 块（无 AGENTS.md）→ pass', async () => {
     writeConfig();
     fs.writeFileSync(path.join(tempDir, 'CLAUDE.md'), '# CLAUDE.md\n\n## Governance Rules\n\n条款\n');
-    expect(await governancePresence.evaluate(makeEnv(tempDir))).toBe(true);
+    expect(await governancePresence.evaluate(makeEnv(tempDir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('旧模型豁免：CLAUDE.md 标题双空格变体也认（宽松谓词，fail-open）→ pass', async () => {
     writeConfig();
     fs.writeFileSync(path.join(tempDir, 'CLAUDE.md'), '# CLAUDE.md\n\n##  Governance Rules\n\n条款\n');
-    expect(await governancePresence.evaluate(makeEnv(tempDir))).toBe(true);
+    expect(await governancePresence.evaluate(makeEnv(tempDir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('旧模型豁免：CLAUDE.md 有 HARNESS_CONSTRAINTS 标记 → pass', async () => {
     writeConfig();
     fs.writeFileSync(path.join(tempDir, 'CLAUDE.md'), '<!-- HARNESS_CONSTRAINTS_START -->\nx\n');
-    expect(await governancePresence.evaluate(makeEnv(tempDir))).toBe(true);
+    expect(await governancePresence.evaluate(makeEnv(tempDir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   /** 判定与证据的统一读法（harness#119/ADR-0016：布尔与 CheckDetail 两种形状同一断言） */

@@ -17,7 +17,7 @@
  * 不是口令字面量；带引号的值不受此豁免影响（CODE_EXPRESSION 记明残余漏报与取舍）。
  */
 
-import { formatEvidence, type CheckDetail, type ConstraintCheck } from './types';
+import { formatEvidence, type CheckerOutcome, type ConstraintCheck } from './types';
 import type { ParsedDiffLine } from '../../../utils/diff-parse';
 import { projectSnapshotFor } from '../run-env';
 
@@ -135,9 +135,9 @@ function collectAddedLines(lines: ParsedDiffLine[]): AddedLine[] {
     .map(l => ({ file: l.file, lineNo: l.newLineNo, text: l.text }));
 }
 
-function failDetail(hits: Hit[]): CheckDetail {
+function failDetail(hits: Hit[]): CheckerOutcome {
   return {
-    pass: false,
+    kind: 'fail',
     evidence: formatEvidence(
       '发现疑似硬编码凭证（原文不外显；确认后吊销轮换，改走环境变量/加密配置）',
       hits.map(h => `${h.file}:${h.line} — ${h.rule}`)
@@ -145,7 +145,7 @@ function failDetail(hits: Hit[]): CheckDetail {
   };
 }
 
-export const noHardcodedCredentials: ConstraintCheck = {
+export const noHardcodedCredentials = {
   id: 'no_hardcoded_credentials',
   evaluate: async (env) => {
     // 1) staged diff 新增行（按文件过滤：模板/文档豁免在 diff 路径同样生效）
@@ -180,6 +180,6 @@ export const noHardcodedCredentials: ConstraintCheck = {
       if (hits.length > 0) return failDetail(hits);
     }
 
-    return true;
+    return { kind: 'pass', evidence: [] };
   },
-};
+} satisfies ConstraintCheck;

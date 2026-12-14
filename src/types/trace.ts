@@ -148,8 +148,8 @@ export interface NormalizedTraceOutcome {
  *   - skip + not_run 组 → not_run；skip + unknown 组 → completed + unknown；
  *   - skip + 其余（ConventionAbsent 或无 reasonCode 的历史行）→ completed + not_applicable。
  *
- * 与 core/run-facts/facts.ts 的 constraintResultToFact 分组口径逐条一致：
- * 同一份结果经写入侧或读取侧归一，必得同一五轴分类。
+ * 与 core/run-facts/facts.ts 的分类口径逐条一致（Phase 2 起写入侧直接采用 runner
+ * 已分类的 CheckFact）：同一份结果经写入侧或读取侧归一，必得同一五轴分类。
  */
 export function normalizeTraceOutcome(trace: ExecutionTrace): NormalizedTraceOutcome {
   if (trace.execution) {

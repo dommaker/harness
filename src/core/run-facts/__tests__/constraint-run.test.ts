@@ -82,6 +82,73 @@ describe('runConstraintChecks — 新旧等价与事实面', () => {
     }
   });
 
+  it('防跨根错配：request.context.projectPath 与 run.projectPath 不同即抛配置错误，不产出报告', async () => {
+    const rootA = track(evidenceProject('cr-root-a'));
+    const rootB = track(evidenceProject('cr-root-b'));
+    const run = createRun({ projectPath: rootA });
+
+    await expect(
+      runConstraintChecks(run, {
+        context: { operation: 'code_implementation', projectPath: rootB, changedFiles: [] },
+        mode: 'collect',
+      })
+    ).rejects.toThrow(/项目根不匹配/);
+    await expect(
+      runConstraintChecks(run, {
+        context: { operation: 'code_implementation', projectPath: rootB, changedFiles: [] },
+        mode: 'block',
+      })
+    ).rejects.toThrow(/项目根不匹配/);
+  });
+
+  it('context.projectPath 缺省或归一后同根（尾斜杠/相对段）保持正常行为', async () => {
+    const root = track(evidenceProject('cr-same-root'));
+    const run = createRun({ projectPath: root });
+    const sameWithSlash = `${root}${path.sep}`;
+
+    const omitted = await runConstraintChecks(run, {
+      context: { operation: 'code_implementation', changedFiles: [] },
+      mode: 'collect',
+    });
+    const same = await runConstraintChecks(run, {
+      context: { operation: 'code_implementation', projectPath: sameWithSlash, changedFiles: [] },
+      mode: 'collect',
+    });
+    expect(omitted.result.passed).toBe(true);
+    expect(same.result.passed).toBe(true);
+    expect(same.report.evaluationComplete).toBe(true);
+  });
+
+  it('相对路径与 .. 段解析后同根：不新增隐式 cwd 站点，path.relative 判空即放行', async () => {
+    const root = track(evidenceProject('cr-relative-same-root'));
+    const run = createRun({ projectPath: root });
+    const relativeFromCwd = path.relative(process.cwd(), root);
+    const withDotDot = path.join(root, 'nonexistent-subdir', '..');
+
+    for (const candidate of [relativeFromCwd, withDotDot]) {
+      const { result, report } = await runConstraintChecks(run, {
+        context: { operation: 'code_implementation', projectPath: candidate, changedFiles: [] },
+        mode: 'collect',
+      });
+      expect(result.passed).toBe(true);
+      expect(report.evaluationComplete).toBe(true);
+    }
+  });
+
+  it('不同根报错仍点名两个项目根（报错模板不制造伪相对路径默认值站点）', async () => {
+    const rootA = track(evidenceProject('cr-err-root-a'));
+    const rootB = track(evidenceProject('cr-err-root-b'));
+    const run = createRun({ projectPath: rootA });
+    const err = await runConstraintChecks(run, {
+      context: { operation: 'code_implementation', projectPath: rootB, changedFiles: [] },
+      mode: 'collect',
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('项目根不匹配');
+    expect((err as Error).message).toContain(rootA);
+    expect((err as Error).message).toContain(rootB);
+  });
+
   it('假绿反证：changedFiles 未接线（error 级 required）→ passed=false、evaluationComplete=false', async () => {
     const root = track(evidenceProject('cr-unwired'));
     const run = createRun({ projectPath: root });

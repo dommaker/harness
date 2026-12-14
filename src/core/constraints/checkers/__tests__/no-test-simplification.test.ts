@@ -11,7 +11,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import { noTestSimplification } from '../no-test-simplification';
-import { buildCheckEnv, type CheckDetail } from '../types';
+import { buildCheckEnv } from '../types';
 import type { ConstraintContext } from '../../../../types/constraint';
 
 function evaluate(diff: string | (() => Promise<string>)) {
@@ -32,13 +32,13 @@ function diffFor(path: string, body: string): string {
   return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,5 +1,5 @@\n${body}`;
 }
 
-/** fail 结果必须是带证据的 CheckDetail，且证据指到文件 */
+/** fail 结果必须是带证据的 CheckerOutcome，且证据指到文件 */
 async function expectFailWithEvidence(diff: string, fileHint: string) {
   const outcome = await evaluate(diff);
-  expect(typeof outcome).toBe('object');
-  const detail = outcome as CheckDetail;
-  expect(detail.pass).toBe(false);
-  expect(detail.evidence?.some(e => e.includes(fileHint))).toBe(true);
+  expect(outcome).toMatchObject({
+    kind: 'fail',
+    evidence: expect.arrayContaining([expect.stringContaining(fileHint)]),
+  });
 }
 
 describe('no_test_simplification', () => {
@@ -90,18 +90,18 @@ describe('no_test_simplification', () => {
   describe('配对新增豁免（重命名/改写不误报）', () => {
     it('重命名测试（-it 配 +it）→ pass', async () => {
       const body = '-  it("旧名", () => {});\n+  it("新名", () => {});\n';
-      expect(await evaluate(diffFor('src/x.test.ts', body))).toBe(true);
+      expect(await evaluate(diffFor('src/x.test.ts', body))).toEqual({ kind: 'pass', evidence: [] });
     });
 
     it('修改断言（-expect 配 +expect）→ pass', async () => {
       const body = '-    expect(x).toBe(oldValue);\n+    expect(x).toBe(newValue);\n';
-      expect(await evaluate(diffFor('src/x.test.ts', body))).toBe(true);
+      expect(await evaluate(diffFor('src/x.test.ts', body))).toEqual({ kind: 'pass', evidence: [] });
     });
 
     it('重构 helper：测试块删增等量 → pass', async () => {
       const body =
         '-describe("old suite", () => {});\n-it("a", () => {});\n+describe("new suite", () => {});\n+it("a", () => {});\n';
-      expect(await evaluate(diffFor('src/x.test.ts', body))).toBe(true);
+      expect(await evaluate(diffFor('src/x.test.ts', body))).toEqual({ kind: 'pass', evidence: [] });
     });
   });
 
@@ -134,18 +134,18 @@ describe('no_test_simplification', () => {
     });
 
     it('非测试文件新增 .skip( → pass', async () => {
-      expect(await evaluate(diffFor('src/list.ts', '+  node.skip();\n'))).toBe(true);
+      expect(await evaluate(diffFor('src/list.ts', '+  node.skip();\n'))).toEqual({ kind: 'pass', evidence: [] });
     });
 
     it('删除 .skip(（恢复测试）→ pass', async () => {
       const body = '-  it.skip("flaky", () => {});\n+  it("flaky", () => {});\n';
-      expect(await evaluate(diffFor('src/x.test.ts', body))).toBe(true);
+      expect(await evaluate(diffFor('src/x.test.ts', body))).toEqual({ kind: 'pass', evidence: [] });
     });
   });
 
   describe('范围限定（非测试文件不判）', () => {
     it('非测试文件删除 test( 字样 → pass', async () => {
-      expect(await evaluate(diffFor('src/runner.ts', '-  test(benchmark);\n'))).toBe(true);
+      expect(await evaluate(diffFor('src/runner.ts', '-  test(benchmark);\n'))).toEqual({ kind: 'pass', evidence: [] });
     });
 
     it('混合 diff：非测试文件删除不判，测试文件净删除照判', async () => {
@@ -157,11 +157,11 @@ describe('no_test_simplification', () => {
 
     it('仅新增/上下文行 → pass', async () => {
       const body = '+  test("added", () => {});\n   expect(1).toBe(1);\n';
-      expect(await evaluate(diffFor('src/x.test.ts', body))).toBe(true);
+      expect(await evaluate(diffFor('src/x.test.ts', body))).toEqual({ kind: 'pass', evidence: [] });
     });
 
     it('空 diff → pass', async () => {
-      expect(await evaluate('')).toBe(true);
+      expect(await evaluate('')).toEqual({ kind: 'pass', evidence: [] });
     });
 
     it('无文件归属的裸删除行 → fail（fail-closed：无法证明不在测试文件）', async () => {
@@ -173,13 +173,13 @@ describe('no_test_simplification', () => {
     expect(noTestSimplification.needs).toEqual({ evidence: ['stagedDiff'] });
   });
 
-  it('git diff 失败 → 带原因的 skip（fail-open 但不假 pass，harness#182）', async () => {
+  it('git diff 失败 → unknown + EvidenceMissing（fail-open 但不假 pass，harness#182）', async () => {
     const outcome = await evaluate(async () => {
       throw new Error('not a git repository');
     });
     expect(outcome).toEqual({
-      skip: true,
-      reason: 'staged diff 取证失败：not a git repository',
+      kind: 'unknown',
+      message: 'staged diff 取证失败：not a git repository',
       reasonCode: 'EvidenceMissing',
     });
   });

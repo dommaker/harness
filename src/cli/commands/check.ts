@@ -12,6 +12,11 @@ import chalk from 'chalk';
 import * as path from 'path';
 import { createRun } from '../../core/run-facts/run';
 import { runConstraintChecks } from '../../core/run-facts/constraint-run';
+import {
+  isEvaluatedFact,
+  isPolicySkippedFact,
+  isUnevaluatedFact,
+} from '../../core/run-facts/facts';
 import { createTraceRecorder } from '../../bootstrap/bootstrap';
 import { CONSTRAINTS } from '../../core/constraints/definitions';
 import {
@@ -23,7 +28,7 @@ import type { GitEvidence } from '../../core/constraints/git-evidence';
 import type { RunEnv } from '../../core/constraints/run-env';
 import { readJsonl } from '../../utils/jsonl';
 import { DEFAULT_TRACE_FILE, type ExecutionTrace } from '../../types/trace';
-import { FAILURE_REASON_CODES } from '../../types/run-facts';
+import type { CheckFact } from '../../types/run-facts';
 import { ConstraintViolationError, type ConstraintResult, type ConstraintTrigger } from '../../types/constraint';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
 import { isCIEnvironment } from '../ci-policy';
@@ -45,14 +50,20 @@ const EVIDENCE_PAINT = {
  */
 function logEvidence(
   io: CommandIO,
-  result: ConstraintResult,
+  evidence: string[] | undefined,
   color: keyof typeof EVIDENCE_PAINT,
   id?: string
 ): void {
   const paint = EVIDENCE_PAINT[color];
-  (result.evidence ?? []).forEach((line, index) => {
+  (evidence ?? []).forEach((line, index) => {
     log(io, paint(index === 0 && id ? `   - ${id}: ${line}` : `     ${line}`));
   });
+}
+
+/** runner 双出口按 ruleId 配对：事实负责分类与统计，旧结果只供人读 constraint/rule 等展示 */
+interface CheckEntry {
+  fact: CheckFact;
+  legacy?: ConstraintResult;
 }
 
 export interface CheckOptions {
@@ -161,37 +172,39 @@ export async function check(
     // 执行约束检查（统一事实层：block 模式首个 error 级查实违规即抛
     // ConstraintViolationError——#119 契约不动；checker 崩溃已在执行体内隔离为
     // 故障结果，不以此处的异常路径表达）
-    const { result } = await runConstraintChecks(effectiveRun, { context, mode: 'block' });
+    const { result, report: factReport } = await runConstraintChecks(effectiveRun, { context, mode: 'block' });
 
     // 输出结果
     log(io);
 
-    // skipped（约定未采用/证据未接线）单独列示，不进 pass/fail 统计
-    const skippedResults = [
-      ...result.errors,
-      ...result.warnings,
-    ].filter(r => r.skipped);
+    // Phase 2：分类与统计唯一来源 = factReport.items；旧 result 仅提供 constraint/rule 等人读展示
+    const legacyById = new Map([...result.errors, ...result.warnings].map(r => [r.id, r]));
+    const entries: CheckEntry[] = factReport.items.map(fact => ({ fact, legacy: legacyById.get(fact.ruleId) }));
+    const idOf = (e: CheckEntry) => e.legacy?.id ?? e.fact.ruleId;
+    const reasonOf = (e: CheckEntry) => e.legacy?.skipReason ?? e.fact.message;
+    const errorOf = (e: CheckEntry) => e.legacy?.error ?? e.fact.message;
+
+    // skipped（not_applicable / unknown / not_run）单独列示，不进 pass/fail 统计
+    const skippedResults = entries.filter(e => isUnevaluatedFact(e.fact));
 
     // required（error 级）项「没查成」（unknown/not_run，非约定未采用）：
     // 不产出「已检查」结论（ADR-0044 假绿修复——与 read-only 策略跳过同防线）
-    const unevaluatedRequired = result.errors.filter(
-      r => r.skipped && r.reasonCode && r.reasonCode !== 'ConventionAbsent'
+    const unevaluatedRequired = entries.filter(
+      e => e.fact.required && (e.fact.execution === 'not_run' || e.fact.finding === 'unknown')
     );
 
     // severity='error'（违规即阻断）
-    const evaluatedErrors = result.errors.filter(r => !r.skipped);
-    // 工具/配置故障（FAILURE_REASON_CODES 组：CheckerException/ConfigInvalid/
-    // CheckerUnregistered/CommandSpawnFailed/CommandTimedOut）：执行通道坏，不是
-    // 查实违规——block 模式下 checker 不抛错、全量跑完，这里按 executionSuccessful=
-    // false 映射失败退出（ADR-0044），绝不产出「已检查」结论
-    const isFault = (r: ConstraintResult) =>
-      r.reasonCode !== undefined && FAILURE_REASON_CODES.includes(r.reasonCode);
-    const faultResults = evaluatedErrors.filter(isFault);
-    const errorViolations = evaluatedErrors.filter(r => !r.satisfied && !isFault(r));
-    // warning 级同款拆分：checker 崩溃不是「约束警告」违规（review 回修）——
-    // 单独列示为检查器故障；不告警计数、不改退出码（warning 不阻断语义不变）
-    const warningFaults = result.warnings.filter(r => !r.skipped && isFault(r));
-    const warningViolations = result.warnings.filter(r => !r.satisfied && !r.skipped && !isFault(r));
+    const evaluatedErrors = entries.filter(e => e.fact.required && isEvaluatedFact(e.fact));
+    // 工具/配置故障（execution='failed'）：执行通道坏，不是查实违规——block 模式下
+    // runner 不抛错、全量跑完，这里按 executionSuccessful=false 映射失败退出（ADR-0044），
+    // 绝不产出「已检查」结论
+    const faultResults = entries.filter(e => e.fact.required && e.fact.execution === 'failed');
+    const errorViolations = entries.filter(e => e.fact.required && e.fact.finding === 'fail');
+    // warning 级同款拆分：checker 崩溃不是「约束警告」违规——单独列示为检查器故障；
+    // 不告警计数、不改退出码（warning 不阻断语义不变）
+    const warningFaults = entries.filter(e => !e.fact.required && e.fact.execution === 'failed');
+    const warningViolations = entries.filter(e => !e.fact.required && e.fact.finding === 'fail');
+    const hasWarnings = entries.some(e => !e.fact.required);
 
     // 各段只打印、不早退（review 回修）：故障/未评估/违规同存时诊断全量可见，
     // 末尾按优先级（违规 > 未评估 > 故障，沿旧早退序）统一映射 kind
@@ -201,59 +214,60 @@ export async function check(
       log(io, chalk.green(`✅ error 级约束: 全部通过 (${evaluatedErrors.length} 条)`));
     } else if (errorViolations.length > 0) {
       log(io, chalk.red(`❌ error 级约束违规: ${errorViolations.length} 条`));
-      errorViolations.forEach(r => {
-        if (r.constraint) {
-          log(io, chalk.red(`   - ${r.constraint.id}: ${r.constraint.message}`));
-          log(io, chalk.red(`     ${r.constraint.rule}`));
-          logEvidence(io, r, 'red');
+      errorViolations.forEach(e => {
+        if (e.legacy?.constraint) {
+          log(io, chalk.red(`   - ${e.legacy.constraint.id}: ${e.legacy.constraint.message}`));
+          log(io, chalk.red(`     ${e.legacy.constraint.rule}`));
+          logEvidence(io, e.fact.evidence, 'red');
         }
       });
       log(io);
       log(io, chalk.red('🛑 error 级约束检查失败，请修复后再提交'));
-      failReason ??= `error-severity constraint violated: ${errorViolations.map(r => r.constraint?.id ?? 'unknown').join(', ')}`;
+      failReason ??= `error-severity constraint violated: ${errorViolations.map(e => e.legacy?.constraint?.id ?? e.fact.ruleId).join(', ')}`;
     }
 
     // severity='warning'（告警不阻断；故障行不在此列——见下方检查器故障段）
     if (warningViolations.length > 0) {
       log(io, chalk.yellow(`⚠️  warning 级约束警告: ${warningViolations.length} 条`));
-      warningViolations.forEach(r => {
-        if (r.constraint) {
-          log(io, chalk.yellow(`   - ${r.constraint.id}: ${r.constraint.message}`));
-          logEvidence(io, r, 'yellow');
+      warningViolations.forEach(e => {
+        if (e.legacy?.constraint) {
+          log(io, chalk.yellow(`   - ${e.legacy.constraint.id}: ${e.legacy.constraint.message}`));
+          logEvidence(io, e.fact.evidence, 'yellow');
         }
       });
-    } else if (result.warnings.length > 0) {
-      const evaluatedWarnings = result.warnings.filter(r => !r.skipped && !isFault(r));
-      const passedWarnings = evaluatedWarnings.filter(r => r.satisfied).length;
+    } else if (hasWarnings) {
+      const evaluatedWarnings = entries.filter(e => !e.fact.required && isEvaluatedFact(e.fact));
+      const passedWarnings = evaluatedWarnings.filter(e => e.fact.finding === 'pass').length;
       log(io, chalk.green(`✅ warning 级约束: ${passedWarnings}/${evaluatedWarnings.length} 通过`));
     }
 
     // 提示：通过但带证据（harness#119）——与本次变更无因果的仓库级漂移在此露出，
     // 不判违规、不改 exit code，只保证「看得见且能自己修」
-    const hints = [...result.errors, ...result.warnings].filter(
-      r => !r.skipped && r.satisfied && (r.evidence?.length ?? 0) > 0
-    );
+    const hints = entries.filter(e => e.fact.finding === 'pass' && e.fact.evidence.length > 0);
     if (hints.length > 0) {
       log(io, chalk.gray(`💡 提示: ${hints.length} 条（不判违规，供参考）`));
-      hints.forEach(r => logEvidence(io, r, 'gray', r.id));
+      hints.forEach(e => logEvidence(io, e.fact.evidence, 'gray', idOf(e)));
     }
 
     // Skipped：约定未采用 / 证据未接线 / 输入不可得，未评估（不计通过/失败；harness#182 起原因随行列出）
     if (skippedResults.length > 0) {
       log(io, chalk.gray(`⏭️  跳过评估: ${skippedResults.length} 条（未评估，不计通过/失败）`));
-      skippedResults.forEach(r => {
-        log(io, chalk.gray(`   - ${r.id}${r.skipReason ? `：${r.skipReason}` : ''}`));
+      skippedResults.forEach(e => {
+        const reason = reasonOf(e);
+        log(io, chalk.gray(`   - ${idOf(e)}${reason ? `：${reason}` : ''}`));
       });
     }
 
     // read-only 且本 run 有声明命令被策略跳过：不产出「已检查」结论（假绿防线）。
-    // 只认策略跳过（清单来源 ∩ 跳过结果）——其他原因（证据未接线等）的跳过维持原 ok 语义。
+    // 只认策略跳过（清单来源 ∩ ReadOnlyPolicy）——其他原因的未评估维持原 ok 语义。
     // kind 分界（2026-12-12 评估 §5.6）：本地 no-op 保持 skip（退出 0，用户自己选了
     // --read-only）；CI 中是「必需验证未完成」→ incomplete（退出 2），不能把
     // 「命令未执行」的绿混进 CI 结果
     if (options.readOnly) {
       const planSources = new Set(commandPlan.map(p => p.source));
-      const policySkipped = skippedResults.filter(r => planSources.has(r.id));
+      const policySkipped = entries.filter(
+        e => isPolicySkippedFact(e.fact) && planSources.has(e.fact.ruleId)
+      );
       if (policySkipped.length > 0) {
         const ci = isCIEnvironment();
         log(io);
@@ -272,10 +286,11 @@ export async function check(
     if (unevaluatedRequired.length > 0) {
       log(io);
       log(io, chalk.red(`⏭️ error 级约束未评估: ${unevaluatedRequired.length} 条（不产出「已检查」结论）`));
-      unevaluatedRequired.forEach(r => {
-        log(io, chalk.gray(`   - ${r.id}${r.skipReason ? `：${r.skipReason}` : ''}`));
+      unevaluatedRequired.forEach(e => {
+        const reason = reasonOf(e);
+        log(io, chalk.gray(`   - ${idOf(e)}${reason ? `：${reason}` : ''}`));
       });
-      failReason ??= `required constraints unevaluated: ${unevaluatedRequired.map(r => r.id).join(', ')}`;
+      failReason ??= `required constraints unevaluated: ${unevaluatedRequired.map(idOf).join(', ')}`;
     }
 
     // 检查器故障收尾（ADR-0044）：executionSuccessful=false 的表达——没有查实
@@ -285,18 +300,18 @@ export async function check(
     if (faultResults.length > 0) {
       log(io);
       log(io, chalk.red(`❌ error 级检查器故障: ${faultResults.length} 条（工具/配置故障，非违规）`));
-      faultResults.forEach(r => {
-        log(io, chalk.red(`   - ${r.id}${r.error ? `：${r.error}` : ''}`));
+      faultResults.forEach(e => {
+        log(io, chalk.red(`   - ${idOf(e)}${errorOf(e) ? `：${errorOf(e)}` : ''}`));
       });
       log(io);
       log(io, chalk.red('🛑 检查未完整执行（executionSuccessful=false），请修复检查环境'));
-      failReason ??= `error-severity checker tool failure: ${faultResults.map(r => r.id).join(', ')}`;
+      failReason ??= `error-severity checker tool failure: ${faultResults.map(idOf).join(', ')}`;
     }
     if (warningFaults.length > 0) {
       log(io);
       log(io, chalk.yellow(`⚠️  warning 级检查器故障: ${warningFaults.length} 条（工具/配置故障，非警告违规）`));
-      warningFaults.forEach(r => {
-        log(io, chalk.yellow(`   - ${r.id}${r.error ? `：${r.error}` : ''}`));
+      warningFaults.forEach(e => {
+        log(io, chalk.yellow(`   - ${idOf(e)}${errorOf(e) ? `：${errorOf(e)}` : ''}`));
       });
     }
 

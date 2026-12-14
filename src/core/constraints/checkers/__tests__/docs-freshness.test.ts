@@ -55,7 +55,7 @@ describe('docs_freshness — 幽灵判定（文档→代码方向）', () => {
   it('散文文档（无表格）→ 通过', async () => {
     const dir = setupProject('no-table', []);
     writeCap(dir, 'No table here.');
-    expect(await docsFreshness.evaluate(makeEnv(dir))).toBe(true);
+    expect(await docsFreshness.evaluate(makeEnv(dir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('登记的文件全部存在 → 通过', async () => {
@@ -64,7 +64,7 @@ describe('docs_freshness — 幽灵判定（文档→代码方向）', () => {
       dir,
       `${TABLE_HEAD}| old | src/old.ts | old |\n| new | src/new.ts | new |`
     );
-    expect(await docsFreshness.evaluate(makeEnv(dir))).toBe(true);
+    expect(await docsFreshness.evaluate(makeEnv(dir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('登记的文件已删除 → 失败并点名条目', async () => {
@@ -92,7 +92,7 @@ describe('docs_freshness — 幽灵判定（文档→代码方向）', () => {
   it('登记的目录条目仍存在 → 通过', async () => {
     const dir = setupProject('dir-alive', ['src/core/foo.ts']);
     writeCap(dir, `${TABLE_HEAD}| 核心 | src/core/ | 核心 |`);
-    expect(await docsFreshness.evaluate(makeEnv(dir))).toBe(true);
+    expect(await docsFreshness.evaluate(makeEnv(dir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('basename 碰撞场景：全路径幽灵即使同名文件存活仍被报出（2026-08-08 事故回归）', async () => {
@@ -111,7 +111,7 @@ describe('docs_freshness — 内置 Runner 检查（changelog/context）', () =>
   it('无 CHANGELOG 但有 CAPABILITIES.md 且条目健康 → 通过', async () => {
     const dir = setupProject('runner-ok', ['src/module.ts']);
     writeCap(dir, `${TABLE_HEAD}| module | src/module.ts | module |`);
-    expect(await docsFreshness.evaluate(makeEnv(dir))).toBe(true);
+    expect(await docsFreshness.evaluate(makeEnv(dir))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('CHANGELOG 版本与 package.json 漂移 → 失败', async () => {

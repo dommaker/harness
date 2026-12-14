@@ -33,16 +33,16 @@
  * 与 exec 口子（harness#181）的关系：本判定不依赖 exec 模板；业务仓若要自定义
  * 验证方式，用 exec checker 另行登记业务约束即可，与本铁律互不阻塞。
  *
- * 判定（显式三态，harness#182 语义）：
+ * 判定（CheckerOutcome 判别联合，harness#182 / Phase 2 语义）：
  * - 无 passed 结构化记录（目录缺失/为空/只有失败诊断或旧 .log）→ fail
  * - 最新 passed 记录旧于最新变更 → fail（证据过期，点名晚于证据的变更文件）
- * - 记录与变更文件同刻等值 → 带原因的 CheckSkip（harness#195：等值不可判定，
+ * - 记录与变更文件同刻等值 → unknown + MtimeTie（harness#195：等值不可判定，
  *   不放行也不违规；严格晚于证据的变更并存时 fail 优先，证据确定过期不降级）
  * - 新鲜 → pass
- * - changedFiles 为 undefined（调用方未接线变更清单，如生产侧直调）→ 带原因的
- *   CheckSkip：新鲜度无所依不能放行（空数组 = 真无变更，不在此列，有证据即过）
+ * - changedFiles 为 undefined（调用方未接线变更清单，如生产侧直调）→ unknown +
+ *   ChangedFilesNotWired：新鲜度无所依不能放行（空数组 = 真无变更，不在此列，有证据即过）
  * - 证据位不可读（不是目录/全部 stat 失败）或全部变更文件 mtime 不可读
- *   → 带原因的 CheckSkip：证据源不可用 ≠ 对象合规，也不静默 skip
+ *   → unknown + EvidenceMissing：证据源不可用 ≠ 对象合规，也不静默 skip
  *
  * flag 退役：此前经 ConstraintContext.hasVerificationEvidence 三态 flag 接线，
  * 只有 CLI 路径填充（生产调用点恒 skip）。判定收进 checker 体内后，凡走到
@@ -100,15 +100,15 @@ function probeEvidence(evidenceDir: string): EvidenceProbe {
   return { mtime: newest };
 }
 
-export const noCompletionWithoutVerification: ConstraintCheck = {
+export const noCompletionWithoutVerification = {
   id: 'no_completion_without_verification',
   evaluate(env) {
     const evidence = probeEvidence(path.join(env.projectPath, EVIDENCE_DIR_REL));
 
     if ('unreadable' in evidence) {
       return {
-        skip: true,
-        reason: `验证证据位 ${EVIDENCE_DIR_REL} 不可读（${evidence.unreadable}），本次未评估`,
+        kind: 'unknown',
+        message: `验证证据位 ${EVIDENCE_DIR_REL} 不可读（${evidence.unreadable}），本次未评估`,
         reasonCode: 'EvidenceMissing',
       };
     }
@@ -117,7 +117,7 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
         ? `验证未通过：最近验证结果是失败/不可用，需修复后重新运行项目声明的验证命令`
         : '先真实运行项目声明的验证命令（harness passes-gate 或等价测试运行），证据落盘后重新提交';
       return {
-        pass: false,
+        kind: 'fail',
         evidence: formatEvidence('未通过验证：.harness/evidence 无 status=passed 的结构化验证记录（旧 .log 输出与失败诊断不构成成功证据）', [
           repair,
           ...evidence.nonPassing,
@@ -129,8 +129,8 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
     const changed = env.context.changedFiles;
     if (changed === undefined) {
       return {
-        skip: true,
-        reason: '变更清单未接线（context.changedFiles 缺失），无法判定证据新鲜度，本次未评估',
+        kind: 'unknown',
+        message: '变更清单未接线（context.changedFiles 缺失），无法判定证据新鲜度，本次未评估',
         reasonCode: 'ChangedFilesNotWired',
       };
     }
@@ -152,15 +152,15 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
     }
     if (changed.length > 0 && readable === 0) {
       return {
-        skip: true,
-        reason: '无法判定证据新鲜度（变更文件 mtime 均不可读），本次未评估',
+        kind: 'unknown',
+        message: '无法判定证据新鲜度（变更文件 mtime 均不可读），本次未评估',
         reasonCode: 'EvidenceMissing',
       };
     }
 
     if (laterThanEvidence.length > 0) {
       return {
-        pass: false,
+        kind: 'fail',
         evidence: formatEvidence(
           '验证证据过期：最新证据早于本次变更，需重新运行项目声明的验证命令',
           laterThanEvidence.map(f => `晚于证据的变更: ${f}`)
@@ -171,11 +171,11 @@ export const noCompletionWithoutVerification: ConstraintCheck = {
     // 置于 fail 之后：严格晚于证据的变更并存时证据确定过期，不因同刻降级
     if (sameAsEvidence.length > 0) {
       return {
-        skip: true,
-        reason: `证据与变更文件同刻（mtime 等值，时钟精度内无法区分先后）：${sameAsEvidence.join(', ')}，无法判定证据新鲜度，本次未评估`,
+        kind: 'unknown',
+        message: `证据与变更文件同刻（mtime 等值，时钟精度内无法区分先后）：${sameAsEvidence.join(', ')}，无法判定证据新鲜度，本次未评估`,
         reasonCode: 'MtimeTie',
       };
     }
-    return true;
+    return { kind: 'pass', evidence: [] };
   },
-};
+} satisfies ConstraintCheck;

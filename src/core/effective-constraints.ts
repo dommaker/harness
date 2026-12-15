@@ -27,17 +27,7 @@ export function getEffectiveConstraints(
   target: RunTarget,
   options?: { preset?: string }
 ): Constraint[] {
-  return constraintsFromMerged(getMergedConstraintsConfig(target, options));
-}
-
-/**
- * 从已算好的合并配置取出生效集清单（与 getEffectiveConstraints 同一形状）
- *
- * 给已经持有 `MergedConstraintsConfig` 的消费方复用（CLI check 复用这一份，
- * 避免生效集链路在一次运行里算两遍，ADR-0023 步骤 4.5）。
- */
-export function constraintsFromMerged(merged: MergedConstraintsConfig): Constraint[] {
-  return Object.values(merged.constraints);
+  return Object.values(getMergedConstraintsConfig(target, options).constraints);
 }
 
 /**

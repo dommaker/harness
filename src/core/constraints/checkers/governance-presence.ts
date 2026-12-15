@@ -34,27 +34,31 @@ export function hasClaudeGovernance(claudeMdPath: string): boolean {
   return content !== null && hasGovernanceContract(content);
 }
 
-export const governancePresence: ConstraintCheck = {
+export const governancePresence = {
   id: 'governance_presence',
   async evaluate(env) {
     const projectPath = env.projectPath;
 
     // 存在性探测：无 harness 配置 = 未采用治理约定 → skip（不计 pass/fail，原因进结果面）
     if (!existsSync(join(projectPath, '.harness', 'config.yml'))) {
-      return { skip: true, reason: '项目未采用 harness 治理（无 .harness/config.yml）' };
+      return {
+        kind: 'not_applicable',
+        message: '项目未采用 harness 治理（无 .harness/config.yml）',
+        reasonCode: 'ConventionAbsent',
+      };
     }
 
-    if (hasGovernancePreserveBlock(join(projectPath, 'AGENTS.md'))) return true;
-    if (hasClaudeGovernance(join(projectPath, 'CLAUDE.md'))) return true;
+    if (hasGovernancePreserveBlock(join(projectPath, 'AGENTS.md'))) return { kind: 'pass', evidence: [] };
+    if (hasClaudeGovernance(join(projectPath, 'CLAUDE.md'))) return { kind: 'pass', evidence: [] };
 
     // 证据随判定一并返回（ADR-0016 补迁）：此前这里是 console.error 侧信道——
     // 只进本地 stderr，进不了 CLI 结论块与 trace，error 级拦截时用户看不到该恢复哪个正本
     return {
-      pass: false,
+      kind: 'fail',
       evidence: [
         '治理契约缺失：AGENTS.md 无非空 PRESERVE:governance 段，CLAUDE.md 也无 Governance Rules 块（正本静默丢失）',
         '修复: 恢复其一——AGENTS.md 补回手写 PRESERVE:governance 段，或 CLAUDE.md 补回 Governance Rules 块',
       ],
     };
   },
-};
+} satisfies ConstraintCheck;

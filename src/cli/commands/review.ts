@@ -9,7 +9,7 @@ import { execAsync } from '../../utils/exec';
 import { errorMessage } from '../../utils/error';
 import { ReviewGate, parsePrView } from '../../gates/review';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
-import { reportGateDecision, reportGateError } from '../gate-command';
+import { reportGateResult, reportGateError } from '../gate-command';
 
 export interface ReviewOptions {
   /** 项目路径 */
@@ -48,9 +48,9 @@ export async function review(
     const { stdout: branch } = await execAsync('git rev-parse --abbrev-ref HEAD', { cwd: projectPath });
     log(io, chalk.gray(`当前分支: ${branch.trim()}`));
 
-    const decision = await gate.evaluate({ projectPath });
+    const result = await gate.check({ projectPath });
 
-    return reportGateDecision(
+    return reportGateResult(
       io,
       {
         gateId: 'review',
@@ -61,7 +61,7 @@ export async function review(
             : [],
         onFail: (r) => (r.details?.suggestion ? [chalk.gray(`   ${r.details.suggestion}`)] : []),
       },
-      decision
+      result
     );
   } catch (error) {
     return reportGateError(io, 'review', '代码审查门控', error, (message) =>

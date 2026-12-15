@@ -31,11 +31,18 @@ interface InlinePolicy {
     stderr: string;
     truncated: boolean;
   }>;
+  runForExitCode: (command: string, cwd: string, timeoutMs?: number) => Promise<{
+    code: number;
+    tail: string;
+    timedOut: boolean;
+    spawnError?: string;
+  }>;
 }
 const roPolicy = (): InlinePolicy => ({
   readOnly: true,
   skipReason: (command) => `--read-only：跳过命令执行（未执行）：${command}`,
   execute: async () => ({ code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false }),
+  runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
 });
 const withPolicy = (workdir: string, policy: InlinePolicy): CheckpointContext => {
   const ctx = { workdir, projectPath: workdir } as CheckpointContext & { commandPolicy: InlinePolicy };

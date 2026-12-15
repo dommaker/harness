@@ -9,11 +9,13 @@
  * 使用真实临时目录。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from '../../../utils/yaml';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import { getEffectiveConstraints } from '../../../core/effective-constraints';
 import * as effectiveConstraints from '../../../core/effective-constraints';
 import { FileKnowledgeStore } from '../../../knowledge/store';

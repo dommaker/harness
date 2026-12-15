@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { validate } from '../validate';
 import type { ValidateOptions } from '../validate';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 const CHECKPOINTS_YML = (command: string): string => [
@@ -41,8 +41,16 @@ const asOptions = (o: Record<string, unknown>): ValidateOptions => o as unknown 
 
 describe('validate × read-only（D3）', () => {
   let io: CapturingIO;
+
+  // CI 环境隔离（同 check-read-only）：CI 中 read-only 未完整验证升级为 incomplete
+  const originalCI = process.env.CI;
   beforeEach(() => {
     io = captureIO();
+    delete process.env.CI;
+  });
+  afterAll(() => {
+    if (originalCI === undefined) delete process.env.CI;
+    else process.env.CI = originalCI;
   });
 
   it('普通模式：运行前列出将执行的声明命令，默认仍执行', async () => {
@@ -68,6 +76,16 @@ describe('validate × read-only（D3）', () => {
     // 不把跳过当通过：不出「所有检查点验证通过」
     expect(out).not.toContain('所有检查点验证通过');
     expect(result.kind).toBe('skip');
+  });
+
+  it('CI 中 --read-only 有未完整验证检查点：kind=incomplete（必需验证未完成，bin 退出 2；§5.6）', async () => {
+    process.env.CI = 'true';
+    const { root, marker } = projectWith(markerCommand('MARKER'));
+    const result = await validate(asOptions({ projectPath: root, readOnly: true }), io);
+
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(result.kind).toBe('incomplete');
+    expect(result.kind === 'incomplete' && result.reason).toContain('未完整验证');
   });
 
   it('read-only 混合（真实失败 + 命令跳过）：失败仍 fail，跳过明细与原因可见且不计失败', async () => {

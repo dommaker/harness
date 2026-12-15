@@ -10,7 +10,7 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import { capabilitySync } from '../capability-sync';
 import { buildCheckEnv, normalizeCheckOutcome, type CheckEnv, type CheckOutcome } from '../types';
-import { collectSourceFiles } from '../../capabilities-reconcile';
+import { collectSourceFiles } from '../../../../test-setup/source-files';
 import { createProjectFixture } from '../../../../test-setup/project-fixture';
 import type { ConstraintContext } from '../../../../types/constraint';
 

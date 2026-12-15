@@ -17,9 +17,10 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 
 import { check, listLaws } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import type { HarnessState, StateIO } from '../../state-io';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
+import { buildRecord, digestCommand, sanitizeCommand } from '../../../core/verification/evidence';
 import {
   createGitEvidence,
   realGitCommandRunner,
@@ -77,11 +78,25 @@ function passTraces(dir: string, lines = 1): void {
 }
 
 /**
- * 真验证证据（harness#183）：.harness/evidence 落盘一条测试输出（未跟踪，不进 diff）。
- * traces.log 不再充当验证证据（其唯一写入方是约束检查自身，语义循环已拆除）。
+ * 真验证证据（harness#183 + 2026-12-14 P0 修复）：.harness/evidence 落盘一条
+ * status='passed' 的结构化验证记录（写方 buildRecord 同形状，未跟踪，不进 diff）。
+ * traces.log 不再充当验证证据（其唯一写入方是约束检查自身，语义循环已拆除）；
+ * 旧 .log 输出也不再构成成功证据（checker 只认结构化记录）。
  */
 function passEvidence(dir: string): void {
-  write(dir, '.harness/evidence/test-fixture.log', '1 passed\n');
+  const resolvedCommand = 'npm test';
+  const record = buildRecord({
+    subject: {
+      kind: 'local-execution',
+      invocationId: `test-command:${digestCommand(sanitizeCommand(resolvedCommand))}`,
+    },
+    resolvedCommand,
+    outcome: { status: 'passed', exitCode: 0 },
+    executionPath: 'passes-gate',
+    startedOn: new Date('2026-12-14T00:00:00.000Z'),
+    finishedOn: new Date('2026-12-14T00:00:01.000Z'),
+  });
+  write(dir, '.harness/evidence/test-fixture.json', JSON.stringify(record, null, 2) + '\n');
 }
 
 /**
@@ -142,6 +157,12 @@ function recordingEvidence(projectPath: string): {
     },
     stagedDiffAvailable: () => shared.stagedDiffAvailable(),
     changedFileNamesAvailable: (staged: boolean) => shared.changedFileNamesAvailable(staged),
+    untrackedFileNames: () => {
+      requests.push('untrackedFileNames');
+      return shared.untrackedFileNames();
+    },
+    untrackedFileNamesIncludingHarness: () => shared.untrackedFileNamesIncludingHarness(),
+    untrackedFileNamesAvailable: () => shared.untrackedFileNamesAvailable(),
   };
   return { evidence, requests, commands };
 }
@@ -178,8 +199,24 @@ describe('check command（真 git fixture）', () => {
       );
 
       // ADR-0032 起凭证扫描为 error 级：code_implementation 下 error 评 2 条，warning 无命中不输出
-      expect(io.outText()).toContain('✅ error 级约束: 全部通过 (2 条)');
-      expect(io.outText()).toContain('✅ 约束检查通过');
+      expect(io.outText()).toContain('✅ error 级约束: 声明范围内所选检查满足 (2 条)');
+      expect(io.outText()).toContain('✅ 本次声明范围内所选检查满足');
+      expect(io.outText()).not.toContain('约束检查通过');
+      expect(result).toEqual({ kind: 'ok' });
+    });
+
+    it('空选择（trigger 未命中任何 error 约束）→ 明示已评估 0 条，不产出业务完成结论，kind 仍为 ok', async () => {
+      const dir = gitRepo();
+
+      const result = await check(
+        { preset: 'standard', staged: true, projectPath: dir, trigger: 'design_request' },
+        io
+      );
+
+      const out = io.outText();
+      expect(out).toContain('error 级约束: 已评估 0 条');
+      expect(out).toContain('不产出业务完成结论');
+      expect(out).not.toContain('✅ 约束检查通过');
       expect(result).toEqual({ kind: 'ok' });
     });
 
@@ -197,7 +234,7 @@ describe('check command（真 git fixture）', () => {
       // reason 携带证据行（harness#119 证据通道），前缀比对即可
       expect(result.kind).toBe('fail');
       expect(result.kind === 'fail' && result.reason).toContain(
-        'check error: 禁止无验证声明完成，必须有晚于最新变更的验证证据（.harness/evidence）'
+        'check error: 禁止无验证声明完成，必须有晚于最新变更的验证证据（.harness/evidence 结构化记录）'
       );
     });
 
@@ -212,7 +249,7 @@ describe('check command（真 git fixture）', () => {
 
       // 触发条件由真 diff 推断出 test_creation，checker 经 env.stagedDiff() 读到真 diff
       expect(io.outText()).toContain('触发条件: test_creation, code_implementation');
-      expect(commands).toContain('git diff --cached');
+      expect(commands).toContain('git diff --cached --relative');
       expect(io.outText()).toContain('禁止简化测试绕过困难');
       expect(result.kind).toBe('fail');
     });
@@ -255,7 +292,7 @@ describe('check command（真 git fixture）', () => {
 
       expect(io.outText()).toContain('⚠️  warning 级约束警告: 1 条');
       expect(io.outText()).toContain('- governance_presence');
-      expect(io.outText()).toContain('✅ 约束检查通过');
+      expect(io.outText()).toContain('✅ 本次声明范围内所选检查满足');
       expect(result).toEqual({ kind: 'ok' });
     });
 
@@ -352,7 +389,8 @@ describe('check command（真 git fixture）', () => {
       expect(out).toContain('💡 提示: 1 条（不判违规，供参考）');
       expect(out).toContain('- capability_sync:');
       expect(out).toContain('src/nested/deep.ts');
-      expect(out).toContain('✅ 约束检查通过');
+      expect(out).toContain('error 级约束: 已评估 0 条');
+      expect(out).toContain('不产出业务完成结论');
       expect(result).toEqual({ kind: 'ok' });
     });
 
@@ -386,8 +424,8 @@ describe('check command（真 git fixture）', () => {
 
       expect(result).toEqual({ kind: 'ok' });
       expect(requests.filter(r => r === 'stagedDiff').length).toBeGreaterThanOrEqual(2);
-      expect(commands.filter(c => c === 'git diff --cached')).toHaveLength(1);
-      expect(commands).toContain('git diff --cached --name-only');
+      expect(commands.filter(c => c === 'git diff --cached --relative')).toHaveLength(1);
+      expect(commands).toContain('git diff --cached --name-only --relative');
       expect(new Set(commands).size).toBe(commands.length);
     });
 
@@ -402,8 +440,8 @@ describe('check command（真 git fixture）', () => {
         io
       );
       expect(staged.requests).toContain('changedFileNames:true');
-      expect(staged.commands).toContain('git diff --cached --name-only');
-      expect(staged.commands).not.toContain('git diff --name-only');
+      expect(staged.commands).toContain('git diff --cached --name-only --relative');
+      expect(staged.commands).not.toContain('git diff --name-only --relative');
 
       const worktreeDir = gitRepo();
       write(worktreeDir, 'src/existing.ts', 'export const a = 3;\n');
@@ -415,8 +453,8 @@ describe('check command（真 git fixture）', () => {
         io
       );
       expect(worktree.requests).toContain('changedFileNames:false');
-      expect(worktree.commands).toContain('git diff --name-only');
-      expect(worktree.commands).not.toContain('git diff --cached --name-only');
+      expect(worktree.commands).toContain('git diff --name-only --relative');
+      expect(worktree.commands).not.toContain('git diff --cached --name-only --relative');
     });
   });
 

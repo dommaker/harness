@@ -5,19 +5,14 @@
  * 注入段渲染/落点路由（resolveInjectionTarget / resolveGovernanceLanding 随删），
  * 保留的是通用机制：
  *
- * 「按渲染 body 替换标记区间 + 尾换行规一」的切片数学。形状两种
- * （排版约定不同，非"算哪些"的差异，故合法分叉）：
- * - replaceStandaloneRange：区间独立成节，END 标记后折叠为恰好一个空行
- *   （CLAUDE.md Output Style 段）
- * - replaceEnclosedRange：区间后紧跟外层收口标记（AGENTS.md PRESERVE 段内
- *   区间）——恰好剥一个换行，手写余文原样落回
+ * replaceStandaloneRange 替换独立成节的标记区间，END 后折叠为恰好一个空行。
  *
  * 半标记守护：单边缺失或顺序颠倒 → 'half'，拒写（旧实现此时或追加出双份
  * 正本或产生乱序切片，属二次损坏路径，收紧为告警交人工，见 ADR-0011）。
  *
  * 探测/判定同住本模块（#83，ADR-0011 补注：收口范围含探测器，不只写器）——
- * 「这份文档里有没有治理契约 / 有几个正本标题」，见文末 GOVERNANCE_HEADING /
- * hasGovernanceContract / countGovernanceHeadings / hasPreserveBlock。
+ * 「这份文档里有没有治理契约或有效 PRESERVE 块」，见 GOVERNANCE_HEADING /
+ * hasGovernanceContract / hasPreserveBlock。
  */
 
 import * as fs from 'fs';
@@ -58,26 +53,10 @@ export function replaceStandaloneRange(content: string, begin: string, end: stri
 }
 
 /**
- * 替换后跟外层收口标记的区间：body 含首尾标记且以换行结尾（收口标记落自己行），
- * 区间后文恰好剥一个换行（外层标记拼接位），其余手写余文原样保留。
- */
-export function replaceEnclosedRange(content: string, begin: string, end: string, body: string): MarkerWrite {
-  const pair = findPair(content, begin, end);
-  if (pair === 'absent' || pair === 'half') return { kind: pair };
-  const tail = content.slice(pair.endIdx + end.length).replace(/^\n/, '');
-  return {
-    kind: 'updated',
-    content: content.slice(0, pair.startIdx) + body + tail,
-  };
-}
-
-/**
  * 治理正本标题字面量（单一来源，#83）：init 的标题写点与下列两个判定谓词
  * 都由它派生，仓内不再本地拼写。字面量无正则元字符，可直接拼入 RegExp。
  *
- * 两谓词回答两个问题，**共享字面量而非共享正则**（triage 裁决 2026-09-02）：
- * 强行合一要么在场守护 fail-open 失效（取严格），要么重复计数引入无行尾
- * 锚定的误报（取宽松）。
+ * 标题写点与宽松在场探测共享字面量。
  */
 export const GOVERNANCE_HEADING = '## Governance Rules';
 
@@ -86,9 +65,6 @@ const GOVERNANCE_HEADING_TEXT = GOVERNANCE_HEADING.replace(/^##\s+/, '');
 
 /** 宽松标题正则：容忍 `##  Governance Rules` 双空格等排版漂移 */
 const GOVERNANCE_HEADING_LOOSE_RE = new RegExp(`^##\\s+${GOVERNANCE_HEADING_TEXT}`, 'm');
-
-/** 严格标题正则：精确拼写 + 行尾锚定（行尾仅容忍空白） */
-const GOVERNANCE_HEADING_STRICT_RE = new RegExp(`^${GOVERNANCE_HEADING}[ \\t]*$`, 'gm');
 
 /**
  * 历史注入段标记裸文本（ADR-0029：注入段已关停，此处仅作历史兼容判据——
@@ -105,15 +81,6 @@ const CONSTRAINTS_START_TEXT = 'HARNESS_CONSTRAINTS_START';
  */
 export function hasGovernanceContract(content: string): boolean {
   return GOVERNANCE_HEADING_LOOSE_RE.test(content) || content.includes(CONSTRAINTS_START_TEXT);
-}
-
-/**
- * 严格计数：全文统计治理标题数（精确拼写 + 行尾锚定），drift 重复章节
- * 检测专用。宽松变体（如双空格）不计入——在场判定与正本计数是两个问题，
- * 见 GOVERNANCE_HEADING。
- */
-export function countGovernanceHeadings(content: string): number {
-  return (content.match(GOVERNANCE_HEADING_STRICT_RE) ?? []).length;
 }
 
 /**

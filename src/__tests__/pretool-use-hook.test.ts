@@ -269,12 +269,10 @@ describe('pretool-use-hook', () => {
   });
 
   describe('CommandGate.match 公共只读面（P1-7）', () => {
-    it('返回命中规则明细（id/level/message），与 isAllowed 同一谓词', () => {
-      const gate = new CommandGate();
-      const hits = gate.match('rm -rf /');
+    it('返回命中规则明细（id/level/message）', () => {
+      const hits = new CommandGate().match('rm -rf /');
       expect(hits.length).toBeGreaterThan(0);
       expect(hits.some((r) => r.id === 'rm-rf-root' && r.level === 'block')).toBe(true);
-      expect(gate.isAllowed('rm -rf /')).toBe(false);
     });
 
     it('干净命令命中为空', () => {

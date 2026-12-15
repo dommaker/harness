@@ -42,13 +42,17 @@ import { CAPABILITIES_FILE_REL } from '../run-env';
 import { errorMessage } from '../../../utils/error';
 import { formatEvidence, type ConstraintCheck } from './types';
 
-export const capabilitySync: ConstraintCheck = {
+export const capabilitySync = {
   id: 'capability_sync',
   async evaluate(env) {
     const projectPath = env.projectPath;
     // ADR-0001 存在性探测：项目未采用 CAPABILITIES.md 约定 → skip（不计 pass/fail，原因进结果面）
     if (!existsSync(join(projectPath, CAPABILITIES_FILE_REL))) {
-      return { skip: true, reason: '项目未采用 CAPABILITIES.md 约定（无 CAPABILITIES.md）' };
+      return {
+        kind: 'not_applicable',
+        message: '项目未采用 CAPABILITIES.md 约定（无 CAPABILITIES.md）',
+        reasonCode: 'ConventionAbsent',
+      };
     }
     try {
       const capabilitiesMode = getCapabilitiesMode(env);
@@ -56,12 +60,19 @@ export const capabilitySync: ConstraintCheck = {
       const caps = env.capabilities(
         collectPopulationFiles(projectPath, env.sourceRoots(), (root) => env.srcScan(root))
       );
-      if (!caps) return { skip: true, reason: '评估期间 CAPABILITIES.md 消失（探测与取数之间被删除）' };
+      if (!caps) {
+        // 探测与取数之间被删除：证据不可得，不是「约定未采用」
+        return {
+          kind: 'unknown',
+          message: '评估期间 CAPABILITIES.md 消失（探测与取数之间被删除）',
+          reasonCode: 'EvidenceMissing',
+        };
+      }
       const verdict = caps.verdict;
 
       // 清单格式（计数行）没有文件表可核对，计数由 sync-docs 维护，直接放行
       if (capabilitiesMode === 'listing' || verdict.listingFormat) {
-        return true;
+        return { kind: 'pass', evidence: [] };
       }
 
       // 增量维度的输入可得性（harness#182）：git 取证失败时 stagedDiffNames 归空串不抛错，
@@ -81,14 +92,14 @@ export const capabilitySync: ConstraintCheck = {
 
       // 无表格的散文文档：历史放行语义
       if (!verdict.hasTable) {
-        return degradedNote.length > 0 ? { pass: true, evidence: degradedNote } : true;
+        return { kind: 'pass', evidence: degradedNote };
       }
 
       // 文档退化门：有表格却什么都没登记（限定「源码根下确有文件」——空仓 + 空表没有可登记
       // 对象，历史行为是放行，本票不顺手扩大 fail 面）
       if (verdict.coverageEntries.length === 0 && caps.populationFiles.length > 0) {
         return {
-          pass: false,
+          kind: 'fail',
           evidence: ['CAPABILITIES.md 有表格但零条目登记，运行 harness sync-docs 或直接补登记'],
         };
       }
@@ -96,7 +107,7 @@ export const capabilitySync: ConstraintCheck = {
       // ── Step 1: Git diff 增量检查（与本次变更有因果，每个变更文件都必须被覆盖）──
       if (uncoveredChanges.length > 0) {
         return {
-          pass: false,
+          kind: 'fail',
           evidence: formatEvidence(
             `本次变更有 ${uncoveredChanges.length} 个文件未登记进 CAPABILITIES.md`,
             uncoveredChanges
@@ -109,7 +120,7 @@ export const capabilitySync: ConstraintCheck = {
       if (gaps.length > 0) {
         const kind = capabilitiesMode === 'module' ? '未登记模块目录' : '未登记源文件';
         return {
-          pass: true,
+          kind: 'pass',
           evidence: [
             ...formatEvidence(
               `CAPABILITIES.md ${kind} ${gaps.length} 项（仓库级漂移，与本次变更无关；修复: harness sync-docs）`,
@@ -120,16 +131,16 @@ export const capabilitySync: ConstraintCheck = {
         };
       }
 
-      return degradedNote.length > 0 ? { pass: true, evidence: degradedNote } : true;
+      return { kind: 'pass', evidence: degradedNote };
     } catch (err) {
       // fail-open 语义保留，但异常放行也要落地可见：warn 只进本地 stderr，
       // 进不了 trace——静默吞错会让解析 bug 变成「永远通过」（harness#119 同族问题）
       const reason = errorMessage(err);
       console.warn('[capability_sync] 检查执行异常，默认放行：', err);
       return {
-        pass: true,
+        kind: 'pass',
         evidence: [`检查异常，按 fail-open 放行: ${reason}（本次结果不代表文档已同步）`],
       };
     }
   },
-};
+} satisfies ConstraintCheck;

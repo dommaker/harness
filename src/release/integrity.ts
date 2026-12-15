@@ -6,7 +6,7 @@
  * main/exports/bin）运行时推导 + 少量运行时 extras 随源码维护——目录重构动到
  * 声明面时清单自动跟随，extras 与其描述的文件同仓同评审。
  *
- * 公开面（barrel）：getCriticalArtifacts / verifyReleaseArtifacts。
+ * 公开面：getCriticalArtifacts / verifyReleaseArtifacts（包根直接再导出本文件）。
  * 下游消费方发布流的 dist 校验改调本能力，替换硬编码清单。
  */
 

@@ -197,8 +197,9 @@ describe('skip 三态语义（ADR-0001）', () => {
     beforeAll(() => {
       triggerDir = path.join(tempDir, 'trigger-probe');
       // src/ 下有已提交 .ts 文件 → detectSourceRoots 命中 'src'
-      fs.mkdirSync(path.join(triggerDir, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(triggerDir, 'src', '__tests__'), { recursive: true });
       fs.writeFileSync(path.join(triggerDir, 'src', 'existing.ts'), 'export const x = 1;');
+      fs.writeFileSync(path.join(triggerDir, 'src', '__tests__', 'existing.test.ts'), 'test("x", () => {});');
       execSync('git init', { cwd: triggerDir });
       execSync('git config user.email "test@test.com"', { cwd: triggerDir });
       execSync('git config user.name "Test"', { cwd: triggerDir });
@@ -226,6 +227,20 @@ describe('skip 三态语义（ADR-0001）', () => {
     it('仅测试变更 → test_creation + code_implementation', () => {
       const result = detectTrigger(['src/__tests__/existing.test.ts'], { projectPath: triggerDir });
       expect(result).toEqual(['test_creation', 'code_implementation']);
+    });
+
+    it('混合源码 + 测试变更 → 保留主操作 module_modification，叠加 test_creation（不重复）', () => {
+      const result = detectTrigger(['src/existing.ts', 'src/__tests__/existing.test.ts'], {
+        projectPath: triggerDir,
+      });
+      expect(result).toEqual(['module_modification', 'code_implementation', 'test_creation']);
+    });
+
+    it('新目录源码 + 测试变更 → module_creation + code_implementation + test_creation', () => {
+      const result = detectTrigger(['src/brand-new/mod.ts', 'src/brand-new/mod.test.ts'], {
+        projectPath: triggerDir,
+      });
+      expect(result).toEqual(['module_creation', 'code_implementation', 'test_creation']);
     });
 
     it('显式 trigger 优先，不做推断', () => {

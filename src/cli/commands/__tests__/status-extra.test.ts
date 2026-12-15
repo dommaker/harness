@@ -7,7 +7,9 @@
  */
 
 import { status, type StatusOptions } from '../status';
-import { captureIO, type CapturingIO, type CommandResult } from '../../command-contract';
+import {
+  type CommandResult,
+} from '../../command-contract';import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import type { HarnessState, StateIO } from '../../state-io';
 import * as fs from 'fs';
 import type { ExecutionTrace } from '../../../types/trace';

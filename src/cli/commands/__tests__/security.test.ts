@@ -6,13 +6,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { security, auditDetails, secretsScan } from '../security';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { decide, fakeGate } from './gate-decision';
 import { SecurityGate } from '../../../gates/security';
 
 jest.mock('../../../gates/security', () => ({
   SecurityGate: jest.fn().mockImplementation(() => ({
-    evaluate: jest.fn(),
     scan: jest.fn(),
   })),
 }));
@@ -30,10 +29,19 @@ const MockGate = SecurityGate as jest.MockedClass<typeof SecurityGate>;
 describe('security command', () => {
   let io: CapturingIO;
 
-  beforeEach(() => {
+  // CI 环境隔离：CI 中 gitleaks 缺失升级为 incomplete——
+  // 既有用例断言本地 no-op 语义，须显式清掉 CI 变量
+  const originalCI = process.env.CI;
 
+  beforeEach(() => {
+    delete process.env.CI;
     io = captureIO();
     jest.clearAllMocks();
+  });
+
+  afterAll(() => {
+    if (originalCI === undefined) delete process.env.CI;
+    else process.env.CI = originalCI;
   });
 
   describe('security', () => {
@@ -218,6 +226,15 @@ describe('security command', () => {
       expect(result.kind).toBe('skip');
       expect(result.kind === 'skip' && result.reason).toContain('gitleaks binary not found');
       expect(io.outText()).toContain('跳过全历史机密扫描');
+    });
+
+    it('CI 中 gitleaks 二进制缺失（exit 127）→ incomplete（必需验证未完成，bin 退出 2；§5.6）', async () => {
+      process.env.CI = 'true';
+      const result = await secretsScan({ projectPath: repoRoot }, io, fakeExec({ exitCode: 127 }));
+
+      expect(result.kind).toBe('incomplete');
+      expect(result.kind === 'incomplete' && result.reason).toContain('gitleaks binary not found');
+      expect(io.outText()).toContain('必需验证未完成');
     });
 
     it('gitleaks 异常退出（非 0/1/127）→ fail（scan error）', async () => {

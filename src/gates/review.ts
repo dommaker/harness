@@ -8,10 +8,8 @@
  */
 
 import { execAsync } from '../utils/exec';
-import { errorMessage } from '../utils/error';
 import { gateResult, fromError } from './types';
-import type { GateResult, ReviewGateContext, ReviewGateConfig, Gate, GateDecision } from './types';
-import { decisionFromResult } from './decision';
+import type { GateResult, ReviewGateContext, ReviewGateConfig } from './types';
 
 /**
  * `gh pr view --json reviews,state` 的返回形状（只声明判定读取的字段）
@@ -46,24 +44,9 @@ export function parsePrView(stdout: string): GhPrView {
 }
 
 /**
- * 内层失败上抛时自带报告标签与 details：check() 的 fromError 单点包装原样带出，
- * 内层 catch 只附上下文（标签/建议），不再各自拼报告（原三层 try/catch 合一）
- */
-class ReviewCheckError extends Error {
-  constructor(
-    readonly label: string,
-    reason: string,
-    readonly details?: Record<string, unknown>
-  ) {
-    super(reason);
-    this.name = 'ReviewCheckError';
-  }
-}
-
-/**
  * 审查门禁
  */
-export class ReviewGate implements Gate {
+export class ReviewGate {
   readonly id = 'review';
   private config: Required<ReviewGateConfig>;
 
@@ -76,16 +59,7 @@ export class ReviewGate implements Gate {
     };
   }
 
-  /**
-   * 统一门禁接口（G1）：执行细节私有，决策三态由 check() 报告推导
-   */
-  async evaluate(context: ReviewGateContext): Promise<GateDecision> {
-    return decisionFromResult(await this.check(context));
-  }
-
-  /**
-   * 检查审查状态（异常报告的单点包装：内层抛，这里统一 fromError）
-   */
+  /** 检查审查状态（各分支与外层统一经 fromError 输出） */
   async check(context: ReviewGateContext): Promise<GateResult> {
     const startTime = Date.now();
 
@@ -98,9 +72,6 @@ export class ReviewGate implements Gate {
       // 否则尝试从 git 获取
       return await this.checkLocalGit(context);
     } catch (error: unknown) {
-      if (error instanceof ReviewCheckError) {
-        return fromError('review', error.label, error, startTime, error.details);
-      }
       return fromError('review', '审查检查失败', error, startTime);
     }
   }
@@ -147,11 +118,9 @@ export class ReviewGate implements Gate {
       );
     } catch (error: unknown) {
       // gh CLI 不可用或 PR 不存在
-      throw new ReviewCheckError(
-        '无法获取 PR 状态',
-        errorMessage(error),
-        { suggestion: '确保已安装 gh CLI 并配置了 GitHub token' }
-      );
+      return fromError('review', '无法获取 PR 状态', error, startTime, {
+        suggestion: '确保已安装 gh CLI 并配置了 GitHub token',
+      });
     }
   }
 
@@ -191,10 +160,7 @@ export class ReviewGate implements Gate {
         }
       );
     } catch (error: unknown) {
-      throw new ReviewCheckError(
-        'Git 检查失败',
-        errorMessage(error)
-      );
+      return fromError('review', 'Git 检查失败', error, startTime);
     }
   }
 }

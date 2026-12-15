@@ -56,20 +56,26 @@ describe('context_doc_sync — skip 门槛（ADR-0001 存在性探测）', () =>
     await expectSkip(setupDir('disabled', CTX_FILES(false, ['src'])), '未配置 governance.context_files');
   });
 
-  it('enabled 但 required_dirs 缺失/非数组/空 → skip（约定已立但无目标）', async () => {
-    await expectSkip(setupDir('no-dirs', CTX_FILES(true)), 'required_dirs 为空');
-    await expectSkip(setupDir('empty-dirs', CTX_FILES(true, [])), 'required_dirs 为空');
-    await expectSkip(
+  it('enabled 但 required_dirs 缺失/非数组/空 → 抛 ConfigInvalid 故障（约定已立但无目标，与 docs_freshness 同构）', async () => {
+    for (const dir of [
+      setupDir('no-dirs', CTX_FILES(true)),
+      setupDir('empty-dirs', CTX_FILES(true, [])),
       setupDir('bad-dirs', 'governance:\n  context_files:\n    enabled: true\n    required_dirs: src\n'),
-      'required_dirs 为空'
-    );
+    ]) {
+      const err = await Promise.resolve(evaluate(dir)).catch((e: unknown) => e);
+      expect(err).toMatchObject({
+        name: 'ConstraintCheckFaultError',
+        reasonCode: 'ConfigInvalid',
+        message: expect.stringContaining('required_dirs 为空'),
+      });
+    }
   });
 });
 
 describe('context_doc_sync — 判定', () => {
   it('required_dirs 全部有 CONTEXT.md → pass', async () => {
     const dir = setupDir('all-present', CTX_FILES(true, ['src', 'bin']), ['src', 'bin']);
-    expect(await evaluate(dir)).toBe(true);
+    expect(await evaluate(dir)).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('任一目录缺 CONTEXT.md → fail，证据点名缺的那一个（ADR-0016 补迁）', async () => {

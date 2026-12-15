@@ -6,8 +6,10 @@
  * stdout（含 --json）逐字节不变、stderr 出现一次含坏行条数的警告。
  */
 
+import { captureIO, type CapturingIO } from '../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../cli/command-contract';
+
 import * as os from 'os';
 import * as path from 'path';
 import { FailureRecorder } from '../recorder';

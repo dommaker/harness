@@ -47,7 +47,7 @@ async function textHitsCredential(text: string): Promise<boolean> {
     srcScan: () => [],
     evidenceAvailable: () => true,
   };
-  return (await noHardcodedCredentials.evaluate(env)) !== true;
+  return (await noHardcodedCredentials.evaluate(env)).kind === 'fail';
 }
 
 describe('文本命中判定（经生产入口 evaluate 的变更文件扫描路径）', () => {
@@ -186,25 +186,24 @@ describe('noHardcodedCredentials checker', () => {
       '+' + PASSWORD_ASSIGN,
     ].join('\n');
     const outcome = await noHardcodedCredentials.evaluate(makeEnv(diff));
-    expect(outcome).not.toBe(true);
-    expect(typeof outcome).toBe('object');
-    const detail = outcome as { pass: boolean; evidence?: string[] };
-    expect(detail.pass).toBe(false);
-    expect(detail.evidence?.some(l => l.includes('src/config.ts:5'))).toBe(true);
+    expect(outcome).toMatchObject({
+      kind: 'fail',
+      evidence: expect.arrayContaining([expect.stringContaining('src/config.ts:5')]),
+    });
   });
 
   it('staged diff 仅删除行含凭证 → pass（删除凭证是好事）', async () => {
     const diff = ['--- a/src/config.ts', '+++ /dev/null', '-' + PASSWORD_ASSIGN].join('\n');
-    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toBe(true);
+    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('staged diff 无凭证 → pass', async () => {
     const diff = '+++ b/src/a.ts\n+export const x = 1;\n';
-    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toBe(true);
+    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('staged diff 为空且无可读变更文件 → pass', async () => {
-    expect(await noHardcodedCredentials.evaluate(makeEnv(''))).toBe(true);
+    expect(await noHardcodedCredentials.evaluate(makeEnv(''))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('diff 路径按文件过滤：.env.example 的真实值形态不误报', async () => {
@@ -215,7 +214,7 @@ describe('noHardcodedCredentials checker', () => {
       '@@ -0,0 +1 @@',
       '+DB_TO' + 'KEN=abc123def456ghi',
     ].join('\n');
-    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toBe(true);
+    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   it('diff 路径按文件过滤：文档中的 PEM 头样例不误报', async () => {
@@ -226,7 +225,7 @@ describe('noHardcodedCredentials checker', () => {
       '@@ -0,0 +1 @@',
       '+' + PEM_HEADER,
     ].join('\n');
-    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toBe(true);
+    expect(await noHardcodedCredentials.evaluate(makeEnv(diff))).toEqual({ kind: 'pass', evidence: [] });
   });
 
   describe('diff 不可用时退化为变更文件内容扫描', () => {
@@ -247,15 +246,69 @@ describe('noHardcodedCredentials checker', () => {
     it('内容路径命中 → fail，证据带文件+行号', async () => {
       writeFileSync(join(dir, '.env'), '# comment\nDB_TO' + 'KEN=abc123def456ghi\n');
       const outcome = await noHardcodedCredentials.evaluate(contentEnv(['.env']));
-      expect(typeof outcome).toBe('object');
-      const detail = outcome as { pass: boolean; evidence?: string[] };
-      expect(detail.pass).toBe(false);
-      expect(detail.evidence?.some(l => l.includes('.env:2'))).toBe(true);
+      expect(outcome).toMatchObject({
+        kind: 'fail',
+        evidence: expect.arrayContaining([expect.stringContaining('.env:2')]),
+      });
     });
 
     it('内容路径同样豁免模板文件', async () => {
       writeFileSync(join(dir, '.env.example'), 'DB_TO' + 'KEN=abc123def456ghi\n');
-      expect(await noHardcodedCredentials.evaluate(contentEnv(['.env.example']))).toBe(true);
+      expect(await noHardcodedCredentials.evaluate(contentEnv(['.env.example']))).toEqual({ kind: 'pass', evidence: [] });
+    });
+  });
+
+  describe('diff 新增行与变更文件内容并集 + 证据不可得降级', () => {
+    it('diff 有干净新增行时仍扫描变更文件内容（含 untracked），同一命中去重', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'harness-cred-union-'));
+      writeFileSync(join(dir, 'secret.ts'), 'const dbPass' + 'word = "sup3r-s3cret-value";\n');
+      const env: CheckEnv = {
+        ...createRunEnv(dir),
+        context: { operation: 'commit', projectPath: dir, changedFiles: ['secret.ts'] },
+        stagedDiff: async () => '+++ b/src/a.ts\n+export const a = 1;\n',
+        stagedDiffNames: async () => 'src/a.ts',
+        srcScan: () => [],
+        evidenceAvailable: () => true,
+      };
+      const outcome = await noHardcodedCredentials.evaluate(env);
+      expect(outcome.kind).toBe('fail');
+      if (outcome.kind !== 'fail') return;
+      const hitLines = outcome.evidence.filter(line => line.includes('secret.ts:1'));
+      expect(hitLines).toHaveLength(1);
+    });
+
+    it('stagedDiff 不可用且变更清单未接线 → unknown + EvidenceMissing', async () => {
+      const env = makeEnv('');
+      env.evidenceAvailable = () => false;
+      const outcome = await noHardcodedCredentials.evaluate(env);
+      expect(outcome).toMatchObject({ kind: 'unknown', reasonCode: 'EvidenceMissing' });
+    });
+
+    it('stagedDiff 抛错且变更清单未接线 → unknown + EvidenceMissing', async () => {
+      const env = makeEnv('');
+      env.stagedDiff = async () => {
+        throw new Error('git failed');
+      };
+      const outcome = await noHardcodedCredentials.evaluate(env);
+      expect(outcome).toMatchObject({ kind: 'unknown', reasonCode: 'EvidenceMissing' });
+    });
+
+    it('stagedDiff 可用但抛错、显式 changedFiles 可读 → 仍扫描文件内容', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'harness-cred-throw-'));
+      writeFileSync(join(dir, 'secret.ts'), PASSWORD_ASSIGN + '\n');
+      const stagedDiff = jest.fn(async () => {
+        throw new Error('git failed');
+      });
+      const env: CheckEnv = {
+        ...createRunEnv(dir),
+        context: { operation: 'commit', projectPath: dir, changedFiles: ['secret.ts'] },
+        stagedDiff,
+        stagedDiffNames: async () => 'secret.ts',
+        srcScan: () => [],
+        evidenceAvailable: () => true,
+      };
+      expect((await noHardcodedCredentials.evaluate(env)).kind).toBe('fail');
+      expect(stagedDiff).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -14,6 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ConstraintChecker } from '../checker';
 import type { ExecutionTrace } from '../../../types/trace';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 
 describe('trace 记录器构造注入（harness#88）', () => {
   let projectDir: string;
@@ -29,8 +30,7 @@ describe('trace 记录器构造注入（harness#88）', () => {
 
   beforeAll(() => {
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-trace-injection-'));
-    fs.mkdirSync(path.join(projectDir, '.harness', 'evidence'), { recursive: true });
-    fs.writeFileSync(path.join(projectDir, '.harness', 'evidence', 'test.log'), 'ok');
+    writePassedVerificationEvidence(projectDir);
   });
 
   afterAll(() => {

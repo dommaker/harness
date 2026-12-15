@@ -17,8 +17,14 @@
  * - **diff 解析**：`parseDiff(diff)` 同一份 diff 至多彩一次（staged diff 全文经
  *   GitEvidence memo 本就一份，解析此前每条解析约束各跑一遍）。
  *
- * 清单与内容都是「本 run 的一份视图」：run 中途落盘的文件不进本枚快照，
- * 跨 run 隔离由「一次 run 一枚」保证（同 RunEnv 其余观察口）。
+ * 清单与内容都是「本 run 的一份视图」：跨 run 隔离由「一次 run 一枚」保证
+ * （同 RunEnv 其余观察口）。
+ *
+ * 观察代际（ADR-0045 Phase 3，对 ADR-0023 快照语义的后续修正）：run 中途的命令
+ * 执行等副作用会使清单/内容缓存变旧——前序命令创建/修改的文件必须能被后续
+ * file-exists / regex-scan 等读到。故缓存挂观察代际：副作用后经 `invalidate()`
+ * 清空清单与内容缓存并推进代际（LLVM PreservedAnalyses 式保守失效）；
+ * diff 解析的是 run 初 staged diff，与文件副作用无关，缓存保留。
  */
 
 import * as fs from 'fs';
@@ -33,31 +39,50 @@ export interface ProjectSnapshot {
   /**
    * 项目内文件与目录的相对路径清单（正斜杠，含目录本身；只读，勿改返回的数组）
    *
-   * 首次调用时遍历一次，之后本 run 内返回同一份缓存。
+   * 首次调用时遍历一次；当前观察代际内返回同一份缓存，副作用 invalidate 后重遍历。
    */
   files(): string[];
   /**
    * 读文件内容（相对项目根）；缺失/不可读 → undefined
    *
-   * 同 run 内同一文件至多读一次；结果含「读不出」结论本身（memo 不区分成败）。
+   * 同一观察代际内同一文件至多读一次；结果含「读不出」结论本身
+   * （memo 不区分成败）；副作用 invalidate 后重读。
    */
   content(rel: string): string | undefined;
   /**
-   * 解析 unified diff；同一份 diff 文本至多彩一次（返回共享数组，只读勿改）
+   * 解析 unified diff；同一份 diff 文本至多彩一次（返回共享数组，只读勿改）。
+   * diff 解析绑定 run 初 staged diff，不受观察代际影响（副作用后不失效）。
    */
   parseDiff(diff: string): ParsedDiffLine[];
+  /** 当前观察代际（0 起；每次 invalidate 推进 1） */
+  generation(): number;
+  /**
+   * 副作用后调用（命令真实执行完成）：清空文件清单与内容缓存、推进观察代际。
+   * diff 解析缓存刻意保留。保守失效——不区分命令实际碰了哪些文件。
+   */
+  invalidate(): void;
 }
 
 /** 构造运行级项目快照（由 createRunEnv 懒建；也可单独用于一次性读取） */
 export function createProjectSnapshot(projectPath: string): ProjectSnapshot {
+  /** 观察代际：副作用（命令执行）后经 invalidate() 推进 */
+  let generation = 0;
   /** 文件清单 memo：undefined = 未遍历 */
   let listing: string[] | undefined;
   /** 文件内容 memo：rel → 内容（undefined = 读不出） */
   const contents = new Map<string, string | undefined>();
-  /** diff 解析 memo：单份缓存——一个 run 只有一份 staged diff */
+  /** diff 解析 memo：单份缓存——一个 run 只有一份 staged diff（不随代际失效） */
   let parsed: { source: string; lines: ParsedDiffLine[] } | null = null;
 
   return {
+    generation() {
+      return generation;
+    },
+    invalidate() {
+      generation += 1;
+      listing = undefined;
+      contents.clear();
+    },
     files() {
       if (!listing) {
         listing = walkFiles(projectPath, {

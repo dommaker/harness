@@ -12,8 +12,10 @@
  * 使用真实临时目录。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import * as os from 'os';
 import * as path from 'path';
 import { PassThrough, Writable } from 'stream';
@@ -22,7 +24,7 @@ import { getConstraint } from '../../../core/constraints/definitions';
 import { getEffectiveConstraints } from '../../../core/effective-constraints';
 import { FileKnowledgeStore } from '../../../knowledge/store';
 import { retireConstraint, constraintsRetire, runRetireInteractive, printRetireResult } from '../constraints-retire';
-import { openKnowledgeStore } from '../knowledge-view';
+import { openKnowledgeStore } from '../knowledge/store-access';
 import { createProjectFixture, writeProjectTraces } from '../../../test-setup/project-fixture';
 
 const FIXED_NOW = new Date('2026-08-08T12:00:00.000Z');
@@ -97,7 +99,7 @@ describe('retireConstraint 执行逻辑', () => {
     // 写口与读口同一解析点：KNOWLEDGE_BASE_DIR 覆盖对写口同步生效
     expect(result.knowledgeBaseDir).toBe(process.env.KNOWLEDGE_BASE_DIR);
     // 缺省解析（无 -p/--dir）构造的 store 直接可读——修复前写口硬编码 projectRoot，此处读不到
-    expect(openKnowledgeStore({}, io).get('constraint-retired-no_completion_without_verification')).toBeDefined();
+    expect(openKnowledgeStore({}).get('constraint-retired-no_completion_without_verification')).toBeDefined();
 
     const store = new FileKnowledgeStore({ baseDir: process.env.KNOWLEDGE_BASE_DIR! });
     const entry = store.get('constraint-retired-no_completion_without_verification');

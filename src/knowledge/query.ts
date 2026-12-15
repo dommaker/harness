@@ -8,11 +8,9 @@
 import type {
   KnowledgeEntry,
   MaturityLevel,
-  ConsumptionMode,
   QueryBudget,
   QueryResult,
   QueryFilter,
-  IndexEntry,
 } from './types';
 import type { KnowledgeStore } from './store';
 import { filterIndexEntries, indexEntryTokenCount } from './store';
@@ -26,8 +24,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 /**
  * 外部来源条目的 retrieval marking 标准（harness#161：唯一正本）。
- * `KnowledgeQuery.formatForPrompt()` 与下游编排消费方的注入格式化共用同一常量，
- * 仓内不允许存在第二份字面量。
+ * 下游编排消费方的注入格式化共用同一常量，仓内不允许存在第二份字面量。
  */
 export const EXTERNAL_SOURCE_MARKER = '[External Source — verify before acting]';
 const MATURITY_RANK: Record<MaturityLevel, number> = {
@@ -39,11 +36,42 @@ const MATURITY_RANK: Record<MaturityLevel, number> = {
   deprecated: 0,
 };
 
+function compareEntries(
+  a: Pick<KnowledgeEntry, 'maturity' | 'lastReferenced'>,
+  b: Pick<KnowledgeEntry, 'maturity' | 'lastReferenced'>,
+): number {
+  const maturityDiff = MATURITY_RANK[b.maturity] - MATURITY_RANK[a.maturity];
+  return maturityDiff || (b.lastReferenced || '').localeCompare(a.lastReferenced || '');
+}
+
 // ── Cache ──────────────────────────────────────────────────
 
 interface CacheEntry {
   result: QueryResult;
   timestamp: number;
+}
+
+interface BudgetedEntries<T> {
+  entries: T[];
+  tokensUsed: number;
+  truncated: boolean;
+}
+
+function applyBudget<T>(
+  sorted: T[],
+  budget: QueryBudget,
+  tokenCount: (entry: T) => number,
+): BudgetedEntries<T> {
+  const entries: T[] = [];
+  let tokensUsed = 0;
+  for (const entry of sorted) {
+    if (entries.length >= budget.maxEntries) break;
+    const entryTokens = tokenCount(entry);
+    if (tokensUsed + entryTokens > budget.maxTokens) break;
+    entries.push(entry);
+    tokensUsed += entryTokens;
+  }
+  return { entries, tokensUsed, truncated: entries.length < sorted.length };
 }
 
 // ── Query Engine ───────────────────────────────────────────
@@ -67,7 +95,7 @@ export class KnowledgeQuery {
    * - Caches results per phase+budget key (TTL 5 min)
    */
   query(budget: QueryBudget, filter?: QueryFilter): QueryResult {
-    const cacheKey = this.cacheKey(budget, filter);
+    const cacheKey = JSON.stringify({ budget, filter });
     const cached = this.cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return { ...cached.result, fromCache: true };
@@ -90,8 +118,12 @@ export class KnowledgeQuery {
       ({ entries, tokensUsed, truncated } = fromIndex);
     } else {
       const candidates = this.store.list(mergedFilter);
-      const sorted = this.sortEntries(candidates);
-      ({ entries, tokensUsed, truncated } = this.applyBudget(sorted, budget));
+      const sorted = [...candidates].sort(compareEntries);
+      ({ entries, tokensUsed, truncated } = applyBudget(
+        sorted,
+        budget,
+        entry => estimateTokens(entry.content) + estimateTokens(entry.title),
+      ));
     }
 
     const result: QueryResult = { entries, tokensUsed, truncated, fromCache: false };
@@ -135,80 +167,8 @@ export class KnowledgeQuery {
       e.tags.some(t => t.toLowerCase().includes(q))
     );
 
-    return this.sortEntries(matched).slice(0, limit);
+    return [...matched].sort(compareEntries).slice(0, limit);
   }
-
-  /**
-   * Estimate token count for a piece of text.
-   * 委托仓内唯一尺子正本 `token-estimate.ts`（本类不再自带实现）；保留方法名与语义不变。
-   */
-  estimateTokens(text: string): number {
-    return estimateTokens(text);
-  }
-
-  /** Clear the query cache. */
-  clearCache(): void {
-    this.cache.clear();
-  }
-
-  /**
-   * Query entries by consumptionMode.
-   * Convenience wrapper around store.list() with mode filter.
-   */
-  queryByMode(mode: ConsumptionMode, filter?: QueryFilter): KnowledgeEntry[] {
-    return this.store.list({
-      ...filter,
-      consumptionModes: [mode],
-    });
-  }
-
-  /**
-   * Consume knowledge for a task context.
-   * Returns entries grouped by consumptionMode for prompt assembly.
-   *
-   * - rules: rule-mode entries (for prompt injection)
-   * - references: reference-mode entries matching task text keywords
-   * - context: context-mode entries matching applicablePhases
-   */
-  consume(taskContext: {
-    requirementText?: string;
-    phase?: string;
-  }): { rules: KnowledgeEntry[]; references: KnowledgeEntry[]; context: KnowledgeEntry[] } {
-    // 一次全量 list + 内存分组（等价于按 mode 三次 list；条目 mode 单一，分组保序。
-    // signal 条目原三次 queryByMode 均不取，分组后同样不消费）
-    const grouped: Record<ConsumptionMode, KnowledgeEntry[]> = { rule: [], reference: [], context: [], signal: [] };
-    for (const entry of this.store.list({})) {
-      grouped[entry.consumptionMode].push(entry);
-    }
-
-    const rules = grouped.rule;
-
-    const allRefs = grouped.reference;
-    const references = taskContext.requirementText
-      ? this.filterByText(allRefs, taskContext.requirementText).slice(0, 3)
-      : allRefs.slice(0, 3);
-
-    const allContext = grouped.context;
-    const phase = taskContext.phase;
-    const context = phase
-      ? allContext.filter(e => e.applicablePhases.includes(phase))
-      : allContext;
-
-    return { rules, references, context };
-  }
-
-  /**
-   * Format entry for prompt injection.
-   * Adds [External Source] warning prefix for external-origin entries.
-   */
-  static formatForPrompt(entry: KnowledgeEntry): string {
-    const prefix = entry.origin === 'external'
-      ? `${EXTERNAL_SOURCE_MARKER}\n`
-      : '';
-    return `${prefix}${entry.title}: ${entry.content}`;
-  }
-
-  // ── Internal ───────────────────────────────────────────────
 
   // ── Internal ───────────────────────────────────────────────
 
@@ -231,80 +191,11 @@ export class KnowledgeQuery {
     const filtered = filterIndexEntries(this.store.readIndex(), filter);
     if (!filtered.every(e => indexEntryTokenCount(e) !== undefined)) return undefined;
 
-    // 排序口径与 sortEntries 一致：maturity desc → lastReferenced desc
-    const sorted = [...filtered].sort((a, b) => {
-      const maturityDiff = MATURITY_RANK[b.maturity] - MATURITY_RANK[a.maturity];
-      if (maturityDiff !== 0) return maturityDiff;
-      return (b.lastReferenced || '').localeCompare(a.lastReferenced || '');
-    });
-
-    const picked: IndexEntry[] = [];
-    let tokensUsed = 0;
-    for (const entry of sorted) {
-      if (picked.length >= budget.maxEntries) break;
-      const entryTokens = indexEntryTokenCount(entry);
-      if (entryTokens === undefined) break; // 候选全带 tokenCount 已由上方 every 闸保证
-      if (tokensUsed + entryTokens > budget.maxTokens) break;
-      picked.push(entry);
-      tokensUsed += entryTokens;
-    }
-
-    const entries = materialize.call(this.store, picked);
-    return { entries, tokensUsed, truncated: picked.length < sorted.length };
-  }
-
-  private sortEntries(entries: KnowledgeEntry[]): KnowledgeEntry[] {
-    return [...entries].sort((a, b) => {
-      // Primary: maturity descending
-      const maturityDiff = MATURITY_RANK[b.maturity] - MATURITY_RANK[a.maturity];
-      if (maturityDiff !== 0) return maturityDiff;
-      // Secondary: lastReferenced descending (most recently used first)
-      return (b.lastReferenced || '').localeCompare(a.lastReferenced || '');
-    });
-  }
-
-  private applyBudget(
-    entries: KnowledgeEntry[],
-    budget: QueryBudget,
-  ): { entries: KnowledgeEntry[]; tokensUsed: number; truncated: boolean } {
-    const result: KnowledgeEntry[] = [];
-    let tokensUsed = 0;
-
-    for (const entry of entries) {
-      if (result.length >= budget.maxEntries) break;
-
-      const entryTokens = this.estimateTokens(entry.content) + this.estimateTokens(entry.title);
-      if (tokensUsed + entryTokens > budget.maxTokens) break;
-
-      result.push(entry);
-      tokensUsed += entryTokens;
-    }
-
+    const sorted = [...filtered].sort(compareEntries);
+    const budgeted = applyBudget(sorted, budget, entry => Number(indexEntryTokenCount(entry)));
     return {
-      entries: result,
-      tokensUsed,
-      truncated: result.length < entries.length,
+      ...budgeted,
+      entries: materialize.call(this.store, budgeted.entries),
     };
-  }
-
-  private cacheKey(budget: QueryBudget, filter?: QueryFilter): string {
-    return JSON.stringify({ budget, filter });
-  }
-
-  /** Filter entries by keyword overlap with text. Returns sorted by relevance. */
-  private filterByText(entries: KnowledgeEntry[], text: string): KnowledgeEntry[] {
-    const keywords = text.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
-    if (keywords.length === 0) return entries;
-
-    const scored = entries.map(entry => {
-      const haystack = `${entry.title} ${entry.content}`.toLowerCase();
-      const score = keywords.filter(k => haystack.includes(k)).length;
-      return { entry, score };
-    });
-
-    return scored
-      .filter(s => s.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .map(s => s.entry);
   }
 }

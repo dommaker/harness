@@ -72,9 +72,12 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
       { flags: '--coverage-threshold <n>', description: '覆盖率阈值', defaultValue: '80' },
     ],
     action: { module: 'passes-gate', export: 'runPassesGate' },
+    // coverageCheck 在前：--coverage-threshold 脏值 fail-loud 必须先于任何执行
+    // （harness#154 钉住 usage-error 退 1）；排前面也会让 CI 中「未检测到测试命令」
+    // 的 incomplete(2) 在覆盖率判定之后 surfaced——先校验输入、再跑验证。
     optionRoutes: [
-      { flag: 'coverage', when: true, impl: { module: 'passes-gate', export: 'runPassesGate' } },
       { flag: 'coverage', when: true, impl: { module: 'passes-gate', export: 'coverageCheck' } },
+      { flag: 'coverage', when: true, impl: { module: 'passes-gate', export: 'runPassesGate' } },
     ],
   },
   {
@@ -111,13 +114,6 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
       { flags: '-a, --anomalies', description: '只显示异常', defaultValue: false },
     ],
     action: { module: 'status', export: 'status' },
-    mapActionArgs: (_pos, options) => [
-      {
-        projectPath: options.projectPath,
-        detail: options.detail,
-        anomalies: options.anomalies,
-      },
-    ],
   },
   {
     command: 'spec',

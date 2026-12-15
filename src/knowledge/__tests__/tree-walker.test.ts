@@ -10,7 +10,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { isEntryFile, isInfraDir, INDEX_MD_FILE, SNAPSHOTS_DIR } from '../tree-walker';
+import { spawnSync } from 'child_process';
+import { isEntryFile, isInfraDir, isInternalFile, INDEX_MD_FILE, SNAPSHOTS_DIR, WRITE_LOCK_FILE, JOURNAL_FILE } from '../tree-walker';
 import { FileKnowledgeStore } from '../store';
 import { KnowledgeIndexGenerator } from '../index-generator';
 import type { KnowledgeEntry } from '../types';
@@ -44,6 +45,21 @@ describe('tree-walker 谓词', () => {
     expect(isEntryFile(INDEX_MD_FILE)).toBe(false);
     expect(isEntryFile('notes.txt')).toBe(false);
     expect(isEntryFile('index.json')).toBe(false);
+  });
+
+  it('内部文件判定（ADR-0043）：锁/journal/stale 锁残留/原子写 tmp 都不是条目人口', () => {
+    for (const name of [
+      WRITE_LOCK_FILE,
+      JOURNAL_FILE,
+      `${WRITE_LOCK_FILE}.stale-123-abc`,
+      'index.json.42-deadbe.tmp',
+      'decision-DEC-001.md.42-deadbe.tmp',
+    ]) {
+      expect(isInternalFile(name)).toBe(true);
+      expect(isEntryFile(name)).toBe(false);
+    }
+    expect(isInternalFile('guideline-A.md')).toBe(false);
+    expect(isInternalFile('.consumption-stats.json')).toBe(false); // 统计文件本就非 .md，走另一条排除
   });
 
   it('基建目录判定：归档/快照/resolution 都不是条目人口', () => {
@@ -120,5 +136,28 @@ describe('三个 walker 的条目人口一致（同一份树）', () => {
       fromDisk: ['TREE-001', 'TREE-002'],
       fromIndex: ['TREE-001', 'TREE-002'],
     });
+  });
+
+  it('ADR-0043 内部文件（锁/journal/tmp 残留）落进目录也不冒充条目，三处口径一致', () => {
+    // 模拟崩溃残留现场：stale 锁（持有者已死）、journal、stale 锁残留、原子写 tmp 全部落在 baseDir
+    // pid 用已退出子进程的（signal 0 → ESRCH），才会被 stale 回收——pid 1 是活的，不能抢
+    const corpse = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf-8' }).pid!;
+    fs.writeFileSync(path.join(dir, WRITE_LOCK_FILE), JSON.stringify({ pid: corpse, token: 'x' }), 'utf-8');
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(path.join(dir, WRITE_LOCK_FILE), past, past);
+    fs.writeFileSync(path.join(dir, `${WRITE_LOCK_FILE}.stale-1-x`), '{}', 'utf-8');
+    fs.writeFileSync(path.join(dir, JOURNAL_FILE), '{"schemaVersion":1,"writes":[],"deletes":[]}', 'utf-8');
+    fs.writeFileSync(path.join(dir, 'decision-TREE-001.md.42-deadbe.tmp'), 'partial', 'utf-8');
+
+    const store = new FileKnowledgeStore({ baseDir: dir });
+    expect(store.list({ excludeArchived: false }).map(e => e.id).sort()).toEqual(['TREE-001', 'TREE-002']);
+    expect(store.readEntriesFromDisk().map(e => e.id).sort()).toEqual(['TREE-001', 'TREE-002']);
+    store.rebuildIndex(); // 顺带回收 stale 锁、清 tmp、replay 空 journal
+    expect(store.readIndex().map(e => e.id).sort()).toEqual(['TREE-001', 'TREE-002']);
+    expect(fs.existsSync(path.join(dir, WRITE_LOCK_FILE))).toBe(false);
+    expect(fs.readdirSync(dir).filter(n => n.endsWith('.tmp'))).toHaveLength(0);
+    expect(
+      new KnowledgeIndexGenerator(dir).generateIndexLines().map(l => l.split('|')[1]).sort()
+    ).toEqual(['TREE-001', 'TREE-002']);
   });
 });

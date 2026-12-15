@@ -7,9 +7,11 @@
  * 使用真实临时目录（loadAppConstraints / traces 读真实 fs）。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
 import * as path from 'path';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import { constraintsPackProposal, renderProposalMarkdown } from '../constraints-pack-proposal';
 import { createProjectFixture, writeProjectTraces } from '../../../test-setup/project-fixture';
 import type { Constraint } from '../../../types/constraint';

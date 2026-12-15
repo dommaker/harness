@@ -9,7 +9,7 @@
  *
  * 1. **输入值 → tone**：`toneForMaturity` / `toneForSeverity` / `toneForScore` 每个键一格。
  * 2. **tone → chalk 样式键**：`TONE_STYLES` 每个档位一格。chalk 替身按样式键给文本加标签，
- *    断言走 `renderDisplayModel` / `announce` 的真实渲染链（`{cells:[{tone}]}` → 上色），
+ *    断言走 `paint` / `announce` 的真实上色链，
  *    不是只读表——表读得到、链断了也算漏。
  * 3. **表键集合穷尽**：本文件的登记表与源码里的 `DisplayTone` 联合、`TONE_STYLES` 字面量
  *    逐字对撞。新增档位不登记即红（编译期 `Record<…, …>` 与运行期集合对撞双钉）。
@@ -17,6 +17,8 @@
  * 生产侧零改动：`TONE_STYLES` 保持模块内私有——本闸要钉的是它的行为（经渲染链）与它的
  * 声明形状（源码对撞），不是它的可访问性。导出它会动 `knowledge-view.ts` 的公开面。
  */
+
+import { captureIO } from '../../../test-setup/capture-io';
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -36,11 +38,11 @@ jest.mock('chalk', () => {
   };
 });
 
-import { captureIO } from '../../command-contract';
+
 import {
-  announce, renderDisplayModel,
+  announce, paint,
   toneForMaturity, toneForScore, toneForSeverity,
-  type DisplayCell, type DisplayModel, type DisplayTone, type SeverityName,
+  type DisplayTone, type SeverityName,
 } from '../knowledge-view';
 import type { MaturityLevel } from '../../../knowledge/types';
 
@@ -48,18 +50,14 @@ const VIEW_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'knowledge-view.t
 
 const wrap = (style: string, text: string): string => `<${style}>${text}</${style}>`;
 
-/** 把若干格塞进单 section 单 row，走真实渲染链 */
-function renderCells(...cells: DisplayCell[]): string[] {
-  const model: DisplayModel = { sections: [{ rows: [{ cells }] }] };
-  const io = captureIO();
-  renderDisplayModel(io, model);
-  return io.outLines();
+interface Cell { label: string; tone?: DisplayTone }
+
+function renderCells(...cells: Cell[]): string[] {
+  return [cells.map(cell => paint(cell.label, cell.tone)).join('')];
 }
 
 function renderSectionTitle(title: string): string[] {
-  const io = captureIO();
-  renderDisplayModel(io, { sections: [{ title, rows: [] }] });
-  return io.outLines();
+  return [paint(title, 'emph')];
 }
 
 // ========================================
@@ -170,7 +168,7 @@ describe('输入值 → tone：三张映射逐格冻结', () => {
   });
 });
 
-describe('tone → chalk 样式键：TONE_STYLES 逐格冻结（经真实渲染链）', () => {
+describe('tone → chalk 样式键：TONE_STYLES 逐格冻结（经真实上色链）', () => {
   for (const tone of TONE_KEYS) {
     it(`${tone} 渲染走 chalk.${TONE_TO_STYLE[tone]}`, () => {
       expect(renderCells({ label: 'X', tone })).toEqual([wrap(TONE_TO_STYLE[tone], 'X')]);

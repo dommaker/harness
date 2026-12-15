@@ -33,6 +33,11 @@ jest.mock('fs', () => {
       bucket.push({ file: name(p) });
       return (actual.writeFileSync as (...args: unknown[]) => unknown)(p, ...rest);
     }),
+    // ADR-0043：index.json 与条目文件改经 tmp+rename 原子替换，落盘计数以 rename 目标为准
+    renameSync: jest.fn((from: unknown, to: unknown, ...rest: unknown[]) => {
+      bucket.push({ file: name(to) });
+      return (actual.renameSync as (...args: unknown[]) => unknown)(from, to, ...rest);
+    }),
   };
 });
 

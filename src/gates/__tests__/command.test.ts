@@ -2,7 +2,8 @@
  * CommandGate 测试
  */
 
-import { CommandGate, DEFAULT_COMMAND_BLACKLIST } from '../command';
+import { CommandGate } from '../command';
+import { DEFAULT_COMMAND_BLACKLIST } from '../blacklist-rules';
 import type { CommandBlacklistRule, GateResult } from '../types';
 
 /** details 负载窄化（报告袋是 Record<string, unknown>，测试按裁决形状读取） */
@@ -102,18 +103,6 @@ describe('CommandGate', () => {
       const gate = new CommandGate({ ignoreCategories: ['database'] });
       const result = await gate.check('DROP DATABASE test;');
       expect(result.passed).toBe(true); // database category ignored
-    });
-  });
-
-  describe('isAllowed', () => {
-    it('should return false for blocked commands', () => {
-      const gate = new CommandGate();
-      expect(gate.isAllowed('rm -rf /')).toBe(false);
-    });
-
-    it('should return true for safe commands', () => {
-      const gate = new CommandGate();
-      expect(gate.isAllowed('ls -la')).toBe(true);
     });
   });
 

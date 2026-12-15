@@ -3,7 +3,7 @@
  */
 
 import { report } from '../report';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
 import * as nodeFs from 'fs';
 import * as os from 'os';
@@ -97,7 +97,9 @@ describe('report command', () => {
       const parsed = JSON.parse(jsonStr);
       expect(parsed.constraints).toBeDefined();
       expect(parsed.constraints.total).toBeGreaterThan(0);
-      expect(parsed.constraints.errors).toBeGreaterThan(0);
+      // 分母自洽：severity 分桶 = trigger 命中数（file_modification 域无 error 级命中，
+      // errors 可以为 0——不再按全量生效集计数）
+      expect(parsed.constraints.errors + parsed.constraints.warnings).toBe(parsed.constraints.total);
       expect(parsed.timestamp).toBeDefined();
       expect(parsed.projectPath).toBeDefined();
     });

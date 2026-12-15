@@ -1,8 +1,7 @@
 /**
  * Tests for bootstrap.ts — bootstrapHarness, bootstrapHarnessSync
  *
- * bootstrapHarness uses dynamic import(fs) which is async and can be tricky in tests.
- * bootstrapHarnessSync uses synchronous fs reads and is more straightforward.
+ * bootstrapHarness delegates to the synchronous implementation and preserves Promise semantics.
  *
  * Uses temp directories to provide harness config.
  *

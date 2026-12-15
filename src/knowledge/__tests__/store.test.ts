@@ -450,8 +450,9 @@ describe('KnowledgeStore', () => {
       const snapPath = store.snapshot();
       expect(fs.existsSync(snapPath)).toBe(true);
       expect(snapPath).toContain('.snapshots/index-');
+      // 快照是 index.json 的拷贝：v2 持久格式（旧快照是条目数组，getSnapshot 两种都收）
       const content = JSON.parse(fs.readFileSync(snapPath, 'utf-8'));
-      expect(content.length).toBeGreaterThanOrEqual(1);
+      expect(content.entries.length).toBeGreaterThanOrEqual(1);
     });
 
     it('should overwrite existing snapshot for same date', () => {
@@ -462,7 +463,7 @@ describe('KnowledgeStore', () => {
       const today = new Date().toISOString().slice(0, 10);
       const snapPath = path.join(tempDir, '.snapshots', `index-${today}.json`);
       const content = JSON.parse(fs.readFileSync(snapPath, 'utf-8'));
-      expect(content.some((e: any) => e.id === 'SNAP-002')).toBe(true);
+      expect(content.entries.some((e: any) => e.id === 'SNAP-002')).toBe(true);
     });
 
     it('should read snapshot by date', () => {
@@ -745,7 +746,7 @@ describe('KnowledgeStore', () => {
       expect(store.list({ excludeArchived: false })[0].maturity).toBe('archived');
     });
 
-    it('与逐条 update() 的落盘结果逐字节相同（只是少重写索引）', () => {
+    it('与逐条 update() 的落盘结果一致（只是少重写索引；generation 随 index 写次数递增，不比字节）', () => {
       const updates = [
         { id: 'DEC-001', partial: { maturity: 'archived' as const } },
         { id: 'DEC-002', partial: { tags: ['x'] } },
@@ -756,7 +757,7 @@ describe('KnowledgeStore', () => {
       const perEntry = {
         md1: fs.readFileSync(path.join(tempDir, 'decision-DEC-001.md'), 'utf-8'),
         md2: fs.readFileSync(path.join(tempDir, 'decision-DEC-002.md'), 'utf-8'),
-        index: fs.readFileSync(path.join(tempDir, 'index.json'), 'utf-8'),
+        indexEntries: JSON.parse(fs.readFileSync(path.join(tempDir, 'index.json'), 'utf-8')).entries,
       };
 
       const fresh = new KnowledgeStore({ baseDir: tempDir });
@@ -766,7 +767,7 @@ describe('KnowledgeStore', () => {
       expect({
         md1: fs.readFileSync(path.join(tempDir, 'decision-DEC-001.md'), 'utf-8'),
         md2: fs.readFileSync(path.join(tempDir, 'decision-DEC-002.md'), 'utf-8'),
-        index: fs.readFileSync(path.join(tempDir, 'index.json'), 'utf-8'),
+        indexEntries: JSON.parse(fs.readFileSync(path.join(tempDir, 'index.json'), 'utf-8')).entries,
       }).toEqual(perEntry);
     });
   });
@@ -812,8 +813,11 @@ describe('KnowledgeStore', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     });
 
-    const readRawIndex = (): Array<IndexEntry & { tokenCount?: number }> =>
-      JSON.parse(fs.readFileSync(path.join(tempDir, 'index.json'), 'utf-8'));
+    const readRawIndex = (): Array<IndexEntry & { tokenCount?: number }> => {
+      const doc = JSON.parse(fs.readFileSync(path.join(tempDir, 'index.json'), 'utf-8'));
+      // v2 持久格式取 entries；旧数组格式（手工夹具）直接是数组
+      return Array.isArray(doc) ? doc : doc.entries;
+    };
 
     it('save 写入的 index 条目带 tokenCount = estimateTokens(content)+estimateTokens(title)（两次 ceil 口径）', () => {
       store.save(makeEntry({ id: 'DEC-001', title: 'Hi', content: '你好世界' }));
@@ -862,16 +866,14 @@ describe('KnowledgeStore', () => {
 
     const stripTokenCounts = (): void => {
       const indexPath = path.join(tempDir, 'index.json');
-      const raw = JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
-      fs.writeFileSync(
-        indexPath,
-        JSON.stringify(raw.map((e: Record<string, unknown>) => {
-          const rest = { ...e };
-          delete rest.tokenCount;
-          return rest;
-        }), null, 2),
-        'utf-8',
-      );
+      const doc = JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
+      const entries = (Array.isArray(doc) ? doc : doc.entries).map((e: Record<string, unknown>) => {
+        const rest = { ...e };
+        delete rest.tokenCount;
+        return rest;
+      });
+      // 写回时保留原形状（v2 对象保留 generation，数组则仍是数组）——提示判定只看 tokenCount 有无
+      fs.writeFileSync(indexPath, JSON.stringify(Array.isArray(doc) ? entries : { ...doc, entries }, null, 2), 'utf-8');
     };
 
     it('缺 tokenCount 的旧 index：readIndex 经 console.error 打一行 rebuildIndex 提示', () => {

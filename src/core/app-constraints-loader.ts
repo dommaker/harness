@@ -41,10 +41,8 @@ const CHANNELS: readonly ConstraintChannel[] = ['gate', 'workflow', 'discipline'
 /** run 内 memo（与 RunEnv.rawConfig 同形：一枚观察面至多读一次） */
 const memo = new WeakMap<RunEnv, Constraint[]>();
 
-class AppConstraintsError extends Error {}
-
 function fail(rel: string, detail: string): never {
-  throw new AppConstraintsError(`[harness] 应用层约束加载失败（${rel}）：${detail}`);
+  throw new Error(`[harness] 应用层约束加载失败（${rel}）：${detail}`);
 }
 
 function asString(value: unknown): string | undefined {

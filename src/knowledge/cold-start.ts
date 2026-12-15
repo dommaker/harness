@@ -99,7 +99,20 @@ export class ColdStartImporter {
       // 降级记名（attempt，fail-open）：单源失败记进 result.errors——CLI 输出面露出错误行
       // 与错误计数——并继续后续源，不拖死整批冷启动导入；非静默吞错
       const result = attempt(
-        () => this.dispatchSource(sourceType),
+        (): ImportResult => {
+          const entries = this.importSource(sourceType);
+          this.config.store.saveAll(entries);
+          return {
+            source: {
+              type: sourceType,
+              ...(sourceType === 'code' || sourceType === 'git'
+                ? { path: this.config.projectRoot }
+                : {}),
+            },
+            entries,
+            errors: [],
+          };
+        },
         (err): ImportResult => ({
           source: { type: sourceType },
           entries: [],
@@ -123,7 +136,7 @@ export class ColdStartImporter {
     return results;
   }
 
-  private dispatchSource(sourceType: ImportSource['type']): ImportResult {
+  private importSource(sourceType: ImportSource['type']): KnowledgeEntry[] {
     switch (sourceType) {
       case 'code':
         return this.importFromCode();
@@ -142,9 +155,8 @@ export class ColdStartImporter {
   /**
    * 从代码仓库扫描提取知识
    */
-  private importFromCode(): ImportResult {
+  private importFromCode(): KnowledgeEntry[] {
     const entries: KnowledgeEntry[] = [];
-    const source: ImportSource = { type: 'code', path: this.config.projectRoot };
 
     // 扫描 package.json 获取技术栈（缺失 → 无条目；损坏 → 抛出，由 importAll 记名降级为错误行）
     const pkg = readPackageJson(this.config.projectRoot);
@@ -182,18 +194,14 @@ export class ColdStartImporter {
       }));
     }
 
-    // 写入知识库
-    this.config.store.saveAll(entries);
-
-    return { source, entries, errors: [] };
+    return entries;
   }
 
   /**
    * 从 Git 历史分析提取知识
    */
-  private importFromGit(): ImportResult {
+  private importFromGit(): KnowledgeEntry[] {
     const entries: KnowledgeEntry[] = [];
-    const source: ImportSource = { type: 'git', path: this.config.projectRoot };
     const cwd = this.config.projectRoot;
 
     // 查找 fix/hotfix 相关提交
@@ -228,17 +236,14 @@ export class ColdStartImporter {
       }));
     }
 
-    this.config.store.saveAll(entries);
-
-    return { source, entries, errors: [] };
+    return entries;
   }
 
   /**
    * 从文档导入
    */
-  private importFromDocs(): ImportResult {
+  private importFromDocs(): KnowledgeEntry[] {
     const entries: KnowledgeEntry[] = [];
-    const source: ImportSource = { type: 'docs' };
 
     const docPaths = this.config.docPaths ?? [
       'README.md',
@@ -288,17 +293,14 @@ export class ColdStartImporter {
       }
     }
 
-    this.config.store.saveAll(entries);
-
-    return { source, entries, errors: [] };
+    return entries;
   }
 
   /**
    * 口述录入
    */
-  private importManual(): ImportResult {
+  private importManual(): KnowledgeEntry[] {
     const entries: KnowledgeEntry[] = [];
-    const source: ImportSource = { type: 'manual' };
 
     for (const item of this.config.manualEntries ?? []) {
       entries.push(this.createEntry({
@@ -310,9 +312,7 @@ export class ColdStartImporter {
       }));
     }
 
-    this.config.store.saveAll(entries);
-
-    return { source, entries, errors: [] };
+    return entries;
   }
 
   // ── 辅助方法 ───────────────────────────────────────────
@@ -381,12 +381,12 @@ export class ColdStartImporter {
     return parts.join('\n');
   }
 
-  private scanDirectoryStructure(root: string, maxDepth: number = 2): string[] {
+  private scanDirectoryStructure(root: string): string[] {
     const dirs: string[] = [];
     const ignore = new Set(['node_modules', '.git', '.harness', 'dist', 'coverage', '.next']);
 
     const scan = (dir: string, depth: number) => {
-      if (depth > maxDepth) return;
+      if (depth > 2) return;
 
       // 目录不可读（权限等）直抛，由 importAll 的记名降级露成错误行——
       // 静默跳过会让「目录结构」条目悄悄缺胳膊少腿

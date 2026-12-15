@@ -91,26 +91,10 @@ export class ErrorClassifier {
    * 匹配规则
    */
   private matchRule(message: string, name: string, rule: ErrorClassificationRule): boolean {
-    // 检查关键词
-    if (rule.keywords && rule.keywords.length > 0) {
-      const textToMatch = `${message} ${name}`;
-      const hasKeyword = rule.keywords.some((kw) =>
-        textToMatch.includes(kw.toLowerCase())
-      );
-      if (hasKeyword) {
-        return true;
-      }
-    }
-
-    // 检查正则模式
-    if (rule.patterns && rule.patterns.length > 0) {
-      const textToMatch = `${message} ${name}`;
-      const hasPattern = rule.patterns.some((pattern) => pattern.test(textToMatch));
-      if (hasPattern) {
-        return true;
-      }
-    }
-
-    return false;
+    const text = `${message} ${name}`;
+    return Boolean(
+      rule.keywords?.some(keyword => text.includes(keyword.toLowerCase())) ||
+      rule.patterns?.some(pattern => pattern.test(text))
+    );
   }
 }

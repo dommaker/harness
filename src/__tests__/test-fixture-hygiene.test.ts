@@ -20,7 +20,17 @@ import * as path from 'path';
 const FIXED_FIXTURE_RE = /(?:path\.)?join\(\s*process\.cwd\(\)\s*,\s*(['"])temp-test-([^'"]*)\1\s*\)/g;
 
 function collectTestFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    // 并行套件在仓根创建 mkdtemp 瞬态夹具目录（如 bootstrap-test-*），
+    // 扫描途中被其 afterAll 清掉 → ENOENT。瞬态目录里只有夹具数据、
+    // 不存在 .test.ts 源，跳过不削弱本闸（闸面是测试源文件内容）。
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return out;
+    throw err;
+  }
+  for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'coverage') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) collectTestFiles(full, out);

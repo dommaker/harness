@@ -6,10 +6,12 @@
  * 正本修复在写路径（整行删除 + 存量收拢 + 空表收掉），--check 侧必须报待清理
  * （check/fix 同规则才收敛，ADR-0009 口径）。
  */
+
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import { normalizeCapabilitiesTableLayout } from '../../../core/docs-sync/capabilities-table';
 import { syncDocs } from '../sync-docs';
 

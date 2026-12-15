@@ -11,8 +11,10 @@
  * 同一 fixture 会报 refCoverage 75 / avgRefs 1.5。
  */
 
+import { captureIO, lastJsonOutput, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, lastJsonOutput, type CapturingIO } from '../../command-contract';
+
 import * as os from 'os';
 import * as path from 'path';
 import { FileKnowledgeStore } from '../../../knowledge/store';

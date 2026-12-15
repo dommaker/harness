@@ -20,40 +20,13 @@ import type {
   TraceAnomaly,
   TraceAnalyzerConfig,
 } from '../types/trace';
+import { normalizeTraceOutcome, traceSchemaVersion } from '../types/trace';
 import { TraceCollector } from './traces';
 
-// ── 分析助手（原 monitoring/analyzer-base.ts，班次 3 Phase 4 并回——
-// 为已删的 PerformanceAnalyzer 维持的「镜像同构」抽象层，唯一消费者就是本文件）──
-
-/** 按键分组（保持插入顺序） */
-function groupByKey<T>(items: T[], keyOf: (item: T) => string): Map<string, T[]> {
-  const grouped = new Map<string, T[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    const existing = grouped.get(key) || [];
-    existing.push(item);
-    grouped.set(key, existing);
-  }
-  return grouped;
-}
-
-/** 时间戳序列的起止范围 */
-function timeRangeOf(timestamps: number[]): { start: number; end: number } {
-  return {
-    start: Math.min(...timestamps),
-    end: Math.max(...timestamps),
-  };
-}
+// ── 分析助手 ───────────────────────────────────────────────
 
 /** 样本量不足时的趋势兜底阈值 */
 const MIN_TREND_SAMPLES = 10;
-
-/** 按时间排序后对半分，供前后半段对比 */
-function splitByTime<T extends { timestamp: number }>(items: T[]): [T[], T[]] {
-  const sorted = [...items].sort((a, b) => a.timestamp - b.timestamp);
-  const half = Math.floor(sorted.length / 2);
-  return [sorted.slice(0, half), sorted.slice(half)];
-}
 
 /**
  * 默认配置
@@ -75,7 +48,10 @@ function calculateTrend(traces: ExecutionTrace[]): 'stable' | 'rising' | 'fallin
   }
 
   // 分成前后两半（按时间排序）
-  const [firstHalf, secondHalf] = splitByTime(traces);
+  const sorted = [...traces].sort((a, b) => a.timestamp - b.timestamp);
+  const half = Math.floor(sorted.length / 2);
+  const firstHalf = sorted.slice(0, half);
+  const secondHalf = sorted.slice(half);
 
   // 计算前半段和后半段的通过率
   const firstPassRate = calcPassRate(firstHalf);
@@ -95,13 +71,36 @@ function calculateTrend(traces: ExecutionTrace[]): 'stable' | 'rising' | 'fallin
 }
 
 /**
- * 计算通过率（skip 未评估，不计入分母）
+ * 计算通过率（分母 = 实际评估次数）
+ *
+ * ADR-0046：evaluated = pass + fail + unknown——not_applicable（约定未采用，
+ * 无对象可评）、not_run、failed 与历史裸 skip 都不进分母。v1 数据上
+ * 与旧口径（result !== 'skip' 计数）逐条等价：v1 行经 normalizeTraceOutcome
+ * 后，pass/fail 原样、裸 skip 归 not_applicable，分母不变。
+ */
+function calcEvaluatedCount(traces: ExecutionTrace[]): number {
+  let evaluated = 0;
+  for (const t of traces) {
+    const n = normalizeTraceOutcome(t);
+    if (n.execution === 'completed' && (n.finding === 'pass' || n.finding === 'fail' || n.finding === 'unknown')) {
+      evaluated++;
+    }
+  }
+  return evaluated;
+}
+
+/**
+ * 计算通过率（evaluated 分母，skip 类不进分母）
  */
 function calcPassRate(traces: ExecutionTrace[]): number {
-  const evaluated = traces.filter(t => t.result !== 'skip');
-  if (evaluated.length === 0) return 0;
-  const passCount = evaluated.filter(t => t.result === 'pass').length;
-  return passCount / evaluated.length;
+  const evaluated = calcEvaluatedCount(traces);
+  if (evaluated === 0) return 0;
+  let passCount = 0;
+  for (const t of traces) {
+    const n = normalizeTraceOutcome(t);
+    if (n.execution === 'completed' && n.finding === 'pass') passCount++;
+  }
+  return passCount / evaluated;
 }
 
 /**
@@ -111,8 +110,13 @@ function calcPassRate(traces: ExecutionTrace[]): number {
  * 只要数据的消费端（`status`）直调本函数，不必为它构造带 mkdir 副作用的 collector。
  */
 export function summarizeTraces(traces: ExecutionTrace[]): TraceSummary[] {
-  // 按约束 ID 分组
-  const grouped = groupByKey(traces, t => t.constraintId);
+  // 按约束 ID 分组（保持插入顺序）
+  const grouped = new Map<string, ExecutionTrace[]>();
+  for (const trace of traces) {
+    const group = grouped.get(trace.constraintId) ?? [];
+    group.push(trace);
+    grouped.set(trace.constraintId, group);
+  }
 
   const summaries: TraceSummary[] = [];
 
@@ -121,20 +125,35 @@ export function summarizeTraces(traces: ExecutionTrace[]): TraceSummary[] {
     const severity = group[0].severity;
 
     // 计算时间范围
-    const timeRange = timeRangeOf(group.map(t => t.timestamp));
+    const timeRange = {
+      start: Math.min(...group.map(t => t.timestamp)),
+      end: Math.max(...group.map(t => t.timestamp)),
+    };
 
-    // 单次遍历计算核心统计（skip 单独计数，不计入 pass/fail 率分母，ADR-0001）
+    // 单次遍历：先经 normalizeTraceOutcome 归一（v1/v2 混合文件统一口径，ADR-0046），
+    // 再分桶计数。skipCount 保持旧语义 = 非 pass/fail 总行数（v1 数据上逐条等价）。
     const totalChecks = group.length;
     let passCount = 0, failCount = 0, ignoreCount = 0, skipCount = 0;
+    let notApplicableCount = 0, unknownCount = 0, notRunCount = 0, failedCount = 0;
+    const schemaVersionBaseline = { v1: 0, v2: 0 };
+    const sourceBaseline: Record<string, number> = {};
     for (const t of group) {
-      if (t.result === 'pass') passCount++;
-      else if (t.result === 'fail') failCount++;
-      else if (t.result === 'skip') skipCount++;
+      const n = normalizeTraceOutcome(t);
+      if (n.execution === 'completed' && n.finding === 'pass') passCount++;
+      else if (n.execution === 'completed' && n.finding === 'fail') failCount++;
+      else skipCount++;
+      if (n.execution === 'completed' && n.finding === 'not_applicable') notApplicableCount++;
+      else if (n.execution === 'completed' && n.finding === 'unknown') unknownCount++;
+      else if (n.execution === 'not_run') notRunCount++;
+      else if (n.execution === 'failed') failedCount++;
       if (t.userAction === 'ignore') ignoreCount++;
+      schemaVersionBaseline[traceSchemaVersion(t)]++;
+      const src = t.source ?? 'unknown';
+      sourceBaseline[src] = (sourceBaseline[src] ?? 0) + 1;
     }
 
-    // 计算比率（分母 = 实际评估次数，skip 未评估不计入）
-    const evaluatedChecks = totalChecks - skipCount;
+    // 计算比率（分母 = 实际评估次数：pass + fail + unknown）
+    const evaluatedChecks = calcEvaluatedCount(group);
     const passRate = evaluatedChecks > 0 ? passCount / evaluatedChecks : 0;
     const failRate = evaluatedChecks > 0 ? failCount / evaluatedChecks : 0;
 
@@ -153,6 +172,13 @@ export function summarizeTraces(traces: ExecutionTrace[]): TraceSummary[] {
       passRate,
       failRate,
       recentTrend,
+      evaluatedChecks,
+      notApplicableCount,
+      unknownCount,
+      notRunCount,
+      failedCount,
+      schemaVersionBaseline,
+      sourceBaseline,
     });
   }
 

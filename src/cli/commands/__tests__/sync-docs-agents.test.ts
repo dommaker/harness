@@ -2,8 +2,10 @@
  * sync-docs --agents（AGENTS.md 生成）测试
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import * as path from 'path';
 import * as os from 'os';
 import { syncDocs } from '../sync-docs';
@@ -267,7 +269,7 @@ describe('sync-docs --agents', () => {
       await syncDocs({ projectPath: testDir, agents: true }, io);
 
       const content = fs.readFileSync(path.join(testDir, 'AGENTS.md'), 'utf-8');
-      expect(content).toContain('模块上下文正本：`.harness/CONTEXT.md`（模块锚点组织），改动代码时同步更新');
+      expect(content).toContain('模块上下文正本：`.harness/CONTEXT.md`（模块锚点组织）；代码改动直接涉及的事实时同步更新，后台自主修改须经频道批准');
       expect(content).not.toContain('各源码目录的 `CONTEXT.md`');
       expect(content).not.toContain('缺失目录可由 `harness sync-docs` 生成模板');
       // 知识库行不受影响
@@ -288,7 +290,7 @@ describe('sync-docs --agents', () => {
       await syncDocs({ projectPath: testDir, agents: true }, io);
 
       const content = fs.readFileSync(path.join(testDir, 'AGENTS.md'), 'utf-8');
-      expect(content).toContain('各源码目录的 `CONTEXT.md` 是权威模块文档（现有 1 个），改动代码时同步更新');
+      expect(content).toContain('各源码目录的 `CONTEXT.md` 是权威模块文档（现有 1 个）；代码改动直接涉及的事实时同步更新，后台自主修改须经频道批准');
       expect(content).not.toContain('模块上下文正本');
 
       expect(await syncDocs({ projectPath: testDir, agents: true, check: true }, io)).toEqual({ kind: 'ok' });

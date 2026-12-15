@@ -11,7 +11,7 @@
  */
 
 import { perEntryRules } from './audit-rules';
-import type { AuditContext, AuditIssue, AuditRule, AuditRuleName } from './audit-rules';
+import type { AuditContext, AuditIssue, AuditRuleName } from './audit-rules';
 import type { KnowledgeEntry } from './types';
 
 // ── Types ─────────────────────────────────────────────────
@@ -40,12 +40,6 @@ export function resolveThresholds(options: AuditOptions = {}): AuditContext {
   };
 }
 
-/** 按 scope 决定是否评估：active 规则对 archived 条目不判定（人口过滤唯一落点） */
-function ruleDetail(rule: AuditRule, entry: KnowledgeEntry, ctx: AuditContext): string | null {
-  if (rule.scope === 'active' && entry.maturity === 'archived') return null;
-  return rule.detect(entry, ctx);
-}
-
 /**
  * 逐条目跑 perEntryRules（#111 收口，#134 纯化）：validate（单条目）、run（全量）与 autoFix 重扫共用。
  * `population` = 跨条目规则（标题重复 / 碎片集群）的对照集合；不传 = 单条目入库模式，跨条目规则不判定。
@@ -59,7 +53,9 @@ export function scanEntries(
   const issues: AuditIssue[] = [];
   for (const entry of entries) {
     for (const rule of perEntryRules) {
-      const detail = ruleDetail(rule, entry, ctx);
+      const detail = rule.scope === 'active' && entry.maturity === 'archived'
+        ? null
+        : rule.detect(entry, ctx);
       if (detail) {
         issues.push({
           rule: rule.name,
@@ -86,15 +82,8 @@ export function summarizeIssues(issues: AuditIssue[]): Record<AuditRuleName, num
 export function calculateHealthScore(entries: KnowledgeEntry[], issues: AuditIssue[]): number {
   if (entries.length === 0) return 100;
 
-  const penalty = issues.reduce((sum, issue) => {
-    switch (issue.severity) {
-      case 'critical': return sum + 10;
-      case 'high': return sum + 5;
-      case 'medium': return sum + 2;
-      case 'low': return sum + 1;
-      default: return sum;
-    }
-  }, 0);
+  const weights = { critical: 10, high: 5, medium: 2, low: 1 } as const;
+  const penalty = issues.reduce((sum, issue) => sum + (weights[issue.severity] ?? 0), 0);
 
   const maxPenalty = entries.length * 10;
   return Math.max(0, 100 - Math.round((penalty / Math.max(maxPenalty, 1)) * 100));

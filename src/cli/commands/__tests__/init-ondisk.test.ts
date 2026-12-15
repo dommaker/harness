@@ -14,7 +14,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as yaml from '../../../utils/yaml';
 import { init, type InitOptions } from '../init';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 
 jest.mock('chalk', () => ({
   blue: jest.fn((s: string) => s),
@@ -88,8 +88,9 @@ echo "✅ All pre-push checks passed"
 const CONTEXT_MD_BYTES = `# src
 
 > 此文件描述 src 目录的职责和上下文
-> 请阅读本目录的源代码，然后填写以下各节。
-> 如果使用 AI 编码助手，将本文件内容作为 prompt 请求它分析并填写。
+> 更新前先列出文档当前说法、代码实际情况和可核对证据。
+> 代码改动直接涉及的事实时同步更新，并与代码一起评审。
+> 后台自主修改先列出原因、证据和文件范围，经人批准后执行。
 
 ## 职责
 

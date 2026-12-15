@@ -16,7 +16,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { syncDocs } from '../sync-docs';
 import { scanSourceModules } from '../../../core/docs-sync/project-reader';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 import { DEFAULT_SKIP_DIRS, isTsSourceFile } from '../../../utils/file-walk';
 
 let tempDir: string;

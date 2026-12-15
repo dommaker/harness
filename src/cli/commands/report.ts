@@ -6,15 +6,18 @@
 
 import chalk from 'chalk';
 import * as fs from 'fs/promises';
-import { assembleConstraintChecker } from '../../bootstrap';
-import { getMergedConstraintsConfig } from '../../core/effective-constraints';
+import { createRun } from '../../core/run-facts/run';
+import { runConstraintChecks } from '../../core/run-facts/constraint-run';
+import { isPolicySkippedFact, isUnevaluatedFact } from '../../core/run-facts/facts';
+import { createTraceRecorder } from '../../bootstrap/bootstrap';
 import {
-  createCommandExecutionPolicy,
   formatCommandPlan,
   planCommandsFromConstraints,
 } from '../../core/command-execution-policy';
 import type { ConstraintContext } from '../../types/constraint';
+import type { CheckFact, ViolationFact } from '../../types/run-facts';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 
 export interface ReportOptions {
   /** 输出文件路径 */
@@ -55,6 +58,22 @@ interface ReportData {
       message: string;
     }>;
   };
+  /**
+   * 本 run 的机器可读事实基线（ADR-0046：performance 基线面）
+   *
+   * generationAdvances 是本 run 观察代际真实推进次数（副作用后缓存保守失效，
+   * snapshot().generation() 可读——真值）；cacheHitRate 当前没有采集计数器，
+   * 明确给 'unknown' 字符串而非 0（采集缺口，见 ADR-0046）。
+   */
+  run: {
+    runId: string;
+    source: string;
+    policyHash: string;
+    executionSuccessful: boolean;
+    evaluationComplete: boolean;
+    generationAdvances: number;
+    cacheHitRate: 'unknown';
+  };
 }
 
 /**
@@ -64,19 +83,18 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
   log(io, chalk.blue('📊 生成检查报告...'));
 
   const projectPath = options.projectPath || process.cwd();
-  // checker 经唯一装配函数取（P1.1）：trace 接线只写一次，收集器锚根构造
-  // （#139：不传 projectPath 时 trace 会落进调用方 cwd，B 侧读不到）
-  // commandPolicy（D3）：本 run 的统一执行策略，read-only 下 exec 模板 checker
-  // 三态跳过声明命令；缺省 = 默认执行
-  const policy = createCommandExecutionPolicy({ readOnly: options.readOnly });
-  const checker = assembleConstraintChecker(projectPath, policy);
+  // 统一装配（ADR-0044）：merged config / command policy / trace 与 check 命令同一
+  // createRun 链路；checker 的 trace 记录器锚根接线（#139：落点跟 --project-path 走）
+  const run = createRun({
+    projectPath,
+    readOnly: options.readOnly,
+    source: 'cli',
+    traceRecorder: createTraceRecorder(projectPath),
+  });
+  const merged = run.merged;
 
-  // 生效集口径与 check.ts 同一入口（ADR-0033：应用层约束进 report 面的前提）——
-  // 此前跑的是内置全集（CONSTRAINTS），config.yml 禁用与应用层条目都不进报告
-  const merged = getMergedConstraintsConfig(projectPath);
-  const effectiveConstraints = Object.values(merged.constraints);
-  const totalConstraints = effectiveConstraints.length;
-
+  // 生效集口径与 check 命令同一入口（ADR-0033：应用层约束进 report 面的前提；
+  // ADR-0044：统一 createRun 装配，不再各命令自算）
   const context: ConstraintContext = {
     operation: 'file_modification',
     projectPath,
@@ -94,40 +112,62 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
     formatCommandPlan(commandPlan).forEach(line => log(io, chalk.gray(line)));
   }
 
-  // 收集模式（架构评审候选1）：不抛、全量收集，error 级违规如实进报告
-  const result = await checker.collectConstraints(context, merged);
+  // 收集模式（架构评审候选1）：不抛、全量收集，error 级违规如实进报告。
+  // 统一事实层执行（ADR-0044）：与 check 命令同一 createRun 装配链。
+  const { result, report: factReport } = await runConstraintChecks(run, { context, mode: 'collect' });
 
-  const failedErrors = result.errors.filter(r => !r.satisfied);
-  const failedWarnings = result.warnings.filter(r => !r.satisfied);
-  const skippedResults = [...result.errors, ...result.warnings].filter(r => r.skipped);
+  // Phase 2：统计唯一来源 = factReport.items；旧 result 仅供 severity/skipReason 等人读展示。
+  // 工具故障（execution='failed'）只体现在 run.executionSuccessful=false，不混入对象违规。
+  const items = factReport.items;
+  const legacyById = new Map([...result.errors, ...result.warnings].map(r => [r.id, r]));
+  // 分母自洽：total = 本次 trigger 命中的约束数（trigger 未命中无 item）。
+  const totalConstraints = items.length;
+  const isErrorViolation = (f: CheckFact): f is ViolationFact => f.required && f.finding === 'fail';
+  const isWarningViolation = (f: CheckFact): f is ViolationFact => !f.required && f.finding === 'fail';
+  const failedErrors = items.filter(isErrorViolation);
+  const failedWarnings = items.filter(isWarningViolation);
+  const skippedResults = items.filter(isUnevaluatedFact);
 
-  const violations = [...failedErrors, ...failedWarnings].map(r => ({
-    id: r.id,
-    severity: r.severity,
-    message: r.message || '',
+  const violations = [...failedErrors, ...failedWarnings].map(fact => ({
+    id: fact.ruleId,
+    severity: legacyById.get(fact.ruleId)?.severity ?? fact.severity,
+    message: fact.message || legacyById.get(fact.ruleId)?.error || '',
   }));
 
-  // 普通模式：字段集合与 passed 公式逐字保持既有形状（本票契约）。
-  // 仅 --read-only 添加 skipped/skippedConstraints，且 passed 不把未评估计成通过（假绿防线）。
+  // passed 只数 finding='pass'（真正评估且满足）的条数（ADR-0044 假绿修复）：
+  // not_applicable / unknown / not_run / failed 都不计入通过。
+  const passedCount = items.filter(f => f.finding === 'pass').length;
   const reportData: ReportData = {
     timestamp: new Date().toISOString(),
     projectPath,
     constraints: {
       total: totalConstraints,
-      errors: effectiveConstraints.filter(c => c.severity === 'error').length,
-      warnings: effectiveConstraints.filter(c => c.severity === 'warning').length,
-      passed: options.readOnly
-        ? (result.passed ? totalConstraints : totalConstraints - violations.length) - skippedResults.length
-        : result.passed ? totalConstraints : totalConstraints - violations.length,
+      errors: items.filter(f => f.required).length,
+      warnings: items.filter(f => !f.required).length,
+      passed: passedCount,
       failed: failedErrors.length,
       warningViolations: failedWarnings.length,
       ...(options.readOnly
         ? {
             skipped: skippedResults.length,
-            skippedConstraints: skippedResults.map(r => ({ id: r.id, skipReason: r.skipReason })),
+            skippedConstraints: skippedResults.map(fact => ({
+              id: fact.ruleId,
+              skipReason: legacyById.get(fact.ruleId)?.skipReason ?? fact.message,
+            })),
           }
         : {}),
       violations,
+    },
+    run: {
+      runId: factReport.runId,
+      source: factReport.source,
+      policyHash: factReport.policyHash,
+      executionSuccessful: factReport.executionSuccessful,
+      evaluationComplete: factReport.evaluationComplete,
+      // 观察代际真实推进次数（本 run 内副作用次数；无副作用 = 0 是真值）
+      generationAdvances: run.runEnv.snapshot?.()?.generation() ?? 0,
+      // 缓存命中率当前无采集计数器——明示缺口，不伪造 0（ADR-0046）
+      cacheHitRate: 'unknown',
     },
   };
 
@@ -152,13 +192,16 @@ export async function report(options: ReportOptions, io: CommandIO = processIO):
   }
 
   // read-only 且本 run 有声明命令被策略跳过：返回 skip（退出 0）而非 ok——
-  // 上层不能把「命令未执行」的报告当完整验证结果
+  // 上层不能把「命令未执行」的报告当完整验证结果；CI 中升级为 incomplete
+  // （退出 2，必需验证未完成，见 2026-12-12 评估 §5.6）
   if (options.readOnly) {
     const planSources = new Set(commandPlan.map(p => p.source));
-    const policySkipped = skippedResults.filter(r => planSources.has(r.id));
+    const policySkipped = skippedResults.filter(
+      f => isPolicySkippedFact(f) && planSources.has(f.ruleId)
+    );
     if (policySkipped.length > 0) {
       return {
-        kind: 'skip',
+        kind: isCIEnvironment() ? 'incomplete' : 'skip',
         reason: `--read-only: ${policySkipped.length} constraints not evaluated (commands not executed)`,
       };
     }
@@ -187,6 +230,17 @@ function generateMarkdownReport(data: ReportData): string {
     `| 警告 (warning) | ${data.constraints.warningViolations} |`,
     // 跳过行只随 --read-only 出现（普通模式行集合保持既有形状）
     ...(data.constraints.skipped !== undefined ? [`| 跳过（未评估） | ${data.constraints.skipped} |`] : []),
+    ``,
+    `## Run 基线（机器可读）`,
+    ``,
+    `| 指标 | 数值 |`,
+    `|------|------|`,
+    `| runId | ${data.run.runId} |`,
+    `| source | ${data.run.source} |`,
+    `| executionSuccessful | ${data.run.executionSuccessful} |`,
+    `| evaluationComplete | ${data.run.evaluationComplete} |`,
+    `| 观察代际推进 | ${data.run.generationAdvances} |`,
+    `| 缓存命中率 | ${data.run.cacheHitRate}（未采集，缺口明示） |`,
     ``,
   ];
 

@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { report } from '../report';
 import type { ReportOptions } from '../report';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 const APP_YML = (command: string): string => [
@@ -48,8 +48,16 @@ const asOptions = (o: Record<string, unknown>): ReportOptions => o as unknown as
 
 describe('report × read-only（D3）', () => {
   let io: CapturingIO;
+
+  // CI 环境隔离（同 check-read-only）：CI 中 read-only 未评估升级为 incomplete
+  const originalCI = process.env.CI;
   beforeEach(() => {
     io = captureIO();
+    delete process.env.CI;
+  });
+  afterAll(() => {
+    if (originalCI === undefined) delete process.env.CI;
+    else process.env.CI = originalCI;
   });
 
   it('普通模式 JSON：列出将执行的命令并执行（marker 产生），无 skipped/skippedConstraints（形状回归）', async () => {
@@ -79,6 +87,16 @@ describe('report × read-only（D3）', () => {
     // 假绿防线：total - passed ≥ skipped（未评估不计通过）
     expect(data.constraints.total - data.constraints.passed).toBeGreaterThanOrEqual(data.constraints.skipped);
     expect(result.kind).toBe('skip');
+  });
+
+  it('CI 中 --read-only 有未评估约束：kind=incomplete（必需验证未完成，bin 退出 2；§5.6）', async () => {
+    process.env.CI = 'true';
+    const { root, marker } = projectWith(markerCommand('MARKER'));
+    const result = await report(asOptions({ format: 'json', projectPath: root, readOnly: true }), io);
+
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(result.kind).toBe('incomplete');
+    expect(result.kind === 'incomplete' && result.reason).toContain('not evaluated');
   });
 
   it('--read-only Markdown：跳过行 + 跳过项小节', async () => {

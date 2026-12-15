@@ -11,7 +11,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { readJsonl, readJsonlEnds, appendJsonl } from '../utils/jsonl';
+import { readJsonl, appendJsonl } from '../utils/jsonl';
 import { rotateTimestamped } from '../utils/log-rotate';
 import {
   DEFAULT_TRACE_FILE,
@@ -118,17 +118,8 @@ export class TraceCollector {
     this.traceFile = this.config.projectPath
       ? path.resolve(this.config.projectPath, traceFile)
       : traceFile;
-    this.ensureDirectory();
-  }
-
-  /**
-   * 确保 trace 目录存在
-   */
-  private ensureDirectory(): void {
     const dir = path.dirname(this.traceFile);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   }
 
   /**
@@ -142,10 +133,7 @@ export class TraceCollector {
   record(trace: ExecutionTrace): void {
     if (!this.config.enabled) return;
 
-    // 检查文件大小，必要时滚动
     this.checkFileSize();
-
-    // 追加写入（写链收口：ensureDir + append，harness#82）
     appendJsonl(this.traceFile, trace);
   }
 
@@ -270,17 +258,8 @@ export class TraceCollector {
 
     const stats = fs.statSync(this.traceFile);
     if (stats.size >= (this.config.maxFileSize ?? DEFAULT_CONFIG.maxFileSize)) {
-      this.rotateFile();
+      rotateTimestamped(this.traceFile);
     }
-  }
-
-  /**
-   * 滚动文件
-   *
-   * 将当前文件重命名为带时间戳的备份（实现正本 = utils/log-rotate）
-   */
-  private rotateFile(): void {
-    rotateTimestamped(this.traceFile);
   }
 
   /**
@@ -292,34 +271,4 @@ export class TraceCollector {
     return pruneRotatedTraceFiles(this.traceFile, maxAgeDays);
   }
 
-  /**
-   * 获取 trace 文件统计信息
-   */
-  getStats(): {
-    fileExists: boolean;
-    fileSize: number;
-    totalLines: number;
-    oldestTrace?: number;
-    newestTrace?: number;
-  } {
-    if (!fs.existsSync(this.traceFile)) {
-      return { fileExists: false, fileSize: 0, totalLines: 0 };
-    }
-
-    const stats = fs.statSync(this.traceFile);
-    // 坏行策略：skip（同 read，裁决 4）；首/末时间戳取首/末条合法记录；
-    // totalLines 保持原始非空行数口径（合法 + 坏行）
-    // 计数去向：并进 totalLines 的原始行数口径（裁决 4 冻结，改口径属行为变更）；
-    // 本方法只出统计不出告警，要单列坏行数的消费方走 readReport()
-    // 实现经 readJsonlEnds 只 parse 两端（harness#114）：签名与口径逐字节不变
-    const { totalLines, first, last } = readJsonlEnds<ExecutionTrace>(this.traceFile, 'skip');
-
-    return {
-      fileExists: true,
-      fileSize: stats.size,
-      totalLines,
-      oldestTrace: first?.timestamp,
-      newestTrace: last?.timestamp,
-    };
-  }
 }

@@ -17,13 +17,12 @@
  */
 
 import { existsSync } from 'fs';
-import { join, relative } from 'path';
+import { join } from 'path';
 import {
   aggregateToSourceSubdir,
   isCapabilityListingFormat,
   parseCapabilitiesEntries,
 } from './capabilities-parser';
-import { findTsSourceFiles } from '../../utils/file-walk';
 
 /** markdown 表格分隔行（|------|------|）：区分「无表格的散文文档」与「有表格但零条目」 */
 const TABLE_SEPARATOR_REGEX = /^\s*\|[\s:|-]+\|\s*$/m;
@@ -31,7 +30,7 @@ const TABLE_SEPARATOR_REGEX = /^\s*\|[\s:|-]+\|\s*$/m;
 export interface ReconcileInput {
   /** CAPABILITIES.md 内容 */
   content: string;
-  /** 代码实况全集：项目相对路径的源文件清单（由调用方收集，见 collectSourceFiles） */
+  /** 代码实况全集：项目相对路径的源文件清单（由调用方收集） */
   populationFiles: string[];
   /** 增量变更文件（项目相对路径）；无 git 概念的消费方传空/不传 */
   changedFiles?: string[];
@@ -143,30 +142,6 @@ export function significantCodeChanges(diffNames: string[]): string[] {
   return diffNames
     .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx') || f.endsWith('.js'))
     .filter((f) => !f.includes('__tests__') && !f.includes('.test.') && !f.includes('.spec.'));
-}
-
-/**
- * 收集源码根下的实际文件清单（项目相对路径）
- *
- * 对 utils/file-walk 的统一封装，替代各调用方自拼 join/relative。
- * 扩展名口径保持各调用方现状（checker 不含 .tsx；sync-docs 的模块扫描需
- * ModuleInfo 元数据，继续走 scanSourceModules）——统一扩展名口径属行为变更，
- * 不在本次纯重构范围（ADR-0009 记录在案）。
- */
-export function collectSourceFiles(
-  projectPath: string,
-  roots: string[],
-  options: { includeTsx?: boolean } = {}
-): string[] {
-  const files: string[] = [];
-  for (const root of roots) {
-    const found = findTsSourceFiles(join(projectPath, root), {
-      skipIndex: true,
-      includeTsx: options.includeTsx,
-    });
-    files.push(...found.map((f) => relative(projectPath, f)));
-  }
-  return files;
 }
 
 /**

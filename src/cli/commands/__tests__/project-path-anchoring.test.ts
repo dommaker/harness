@@ -18,9 +18,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import { SpecAcceptanceGate } from '../../../gates/acceptance';
 import { DEFAULT_TRACE_FILE } from '../../../types/trace';
-import { captureIO } from '../../command-contract';
+import { captureIO } from '../../../test-setup/capture-io';
 import { runPassesGate } from '../passes-gate';
 import { acceptance } from '../acceptance';
 import { check } from '../check';
@@ -181,8 +182,7 @@ describe('-p 锚定：执行与 IO 必须落在 projectPath（cwd ≠ projectPat
       fs.writeFileSync(path.join(dir, 'src/existing.ts'), 'export const a = 2;\n', 'utf-8');
       git(dir, 'add', '--', 'src/existing.ts');
       // 验证证据须在变更之后落盘（mtime 新鲜度口径）
-      fs.mkdirSync(path.join(dir, '.harness', 'evidence'), { recursive: true });
-      fs.writeFileSync(path.join(dir, '.harness', 'evidence', 'test-fixture.log'), '1 passed\n', 'utf-8');
+      writePassedVerificationEvidence(dir);
       return dir;
     }
 

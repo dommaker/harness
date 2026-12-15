@@ -48,6 +48,72 @@ describe('createCommandExecutionPolicy', () => {
     expect(result.code).toBe(0);
     expect(calls).toEqual([{ command: 'any-cmd', cwd: '/tmp/x', timeoutMs: 1234 }]);
   });
+
+  it('onExecuted 钩子：两个执行口真实完成后各回调一次（read-only 零执行不回调）', async () => {
+    let fired = 0;
+    const policy = createCommandExecutionPolicy({ onExecuted: () => fired++ });
+    expect(fired).toBe(0);
+    await policy.execute('node -e "process.exit(0)"', process.cwd(), 30_000);
+    expect(fired).toBe(1);
+    const exit = await policy.runForExitCode('node -e "process.exit(0)"', process.cwd(), 30_000);
+    expect(exit.code).toBe(0);
+    expect(fired).toBe(2);
+    // readOnly 只是授权标志：消费方短路不调用执行口，钩子自然不触发
+    const ro = createCommandExecutionPolicy({ readOnly: true, onExecuted: () => fired++ });
+    expect(ro.readOnly).toBe(true);
+    expect(fired).toBe(2);
+  });
+});
+
+describe('runForExitCode（内部执行口，ADR-0045 Phase 3）', () => {
+  /** 写 n 字节到 stdout 后按 code 退出（exitCode 保证管道 flush，末段不被截掉） */
+  const loudExit = (code: number, mb: number, marker = ''): string =>
+    `node -e 'process.stdout.write("a".repeat(${mb * 1024 * 1024}));process.stdout.write("${marker}");process.exitCode=${code}'`;
+
+  it('退出码判定与输出体量解耦：2MiB 输出且退出 0 → code 0', async () => {
+    const policy = createCommandExecutionPolicy();
+    const result = await policy.runForExitCode(loudExit(0, 2), process.cwd(), 30_000);
+    expect(result.code).toBe(0);
+    expect(result.timedOut).toBe(false);
+    expect(result.spawnError).toBeUndefined();
+  });
+
+  it('非零退出 → code 非 0，末段回带输出尾部（4KiB 有界，含尾部标记）', async () => {
+    const policy = createCommandExecutionPolicy();
+    const result = await policy.runForExitCode(loudExit(1, 3, 'LAST_LINE_SUMMARY'), process.cwd(), 30_000);
+    expect(result.code).toBe(1);
+    expect(result.tail).toContain('LAST_LINE_SUMMARY');
+    expect(result.tail.length).toBeLessThan(8192);
+  });
+
+  it('超时：到点杀进程组，timedOut=true（工具故障判定输入）', async () => {
+    const policy = createCommandExecutionPolicy();
+    const result = await policy.runForExitCode('node -e "setTimeout(()=>{},60000)"', process.cwd(), 300);
+    expect(result.timedOut).toBe(true);
+    expect(result.code).toBe(1); // 被信号杀死 → 非零处置
+  });
+
+  it('注入 execute 时内部口同样经替身（tail 由回流流合成）', async () => {
+    const calls: string[] = [];
+    const policy = createCommandExecutionPolicy({
+      execute: async (command) => {
+        calls.push(command);
+        return { code: 0, signal: null, timedOut: false, stdout: 'out-tail', stderr: 'err-tail', truncated: false };
+      },
+    });
+    const result = await policy.runForExitCode('any-cmd', process.cwd(), 1000);
+    expect(calls).toEqual(['any-cmd']);
+    expect(result.code).toBe(0);
+    expect(result.tail).toContain('out-tail');
+  });
+
+  it('注入替身回 spawnError → 内部口原样透出（消费方译成工具故障）', async () => {
+    const policy = createCommandExecutionPolicy({
+      execute: async () => ({ code: null, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false, spawnError: 'shell 不可用' }),
+    });
+    const result = await policy.runForExitCode('any-cmd', process.cwd(), 1000);
+    expect(result.spawnError).toBe('shell 不可用');
+  });
 });
 
 function constraint(partial: Partial<Constraint> & { id: string }): Constraint {

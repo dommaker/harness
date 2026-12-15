@@ -18,7 +18,8 @@ import { buildConstraintContext } from '../context-builder';
 import { buildCheckEnv, normalizeCheckOutcome } from '../checkers/types';
 import { docsFreshness } from '../checkers/docs-freshness';
 import { capabilitySync } from '../checkers/capability-sync';
-import { collectSourceFiles, reconcileCapabilities } from '../capabilities-reconcile';
+import { reconcileCapabilities } from '../capabilities-reconcile';
+import { collectSourceFiles } from '../../../test-setup/source-files';
 import { loadRawProjectConfig } from '../../project-config-loader';
 import { createProjectFixture, writeProjectConfig } from '../../../test-setup/project-fixture';
 import type { GitEvidence } from '../git-evidence';
@@ -134,6 +135,9 @@ describe('context-builder 经注入的观察面取证据', () => {
     headDirs: () => new Set<string>(['src']),
     stagedDiffAvailable: () => true,
     changedFileNamesAvailable: () => true,
+    untrackedFileNames: () => '',
+    untrackedFileNamesIncludingHarness: () => '',
+    untrackedFileNamesAvailable: () => true,
   });
 
   beforeEach(() => {

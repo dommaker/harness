@@ -4,23 +4,21 @@
  * 确保 task.passes 字段只能通过测试结果修改
  * 禁止 Agent 自评通过
  *
- * 「过了没」的判定依据不在本文件：唯一入口是 test-output.ts 的 judgeTestRun（ADR-0014）
+ * 「过了没」的判定依据不在本文件：唯一入口是 test-output.ts 的 judgeTestRun（ADR-0014）。
+ * 证据落盘不在本文件：成功 = verification/record.ts 的 runAndRecord 写结构化
+ * JSON 记录（.harness/evidence/test-*.json），失败 = 失败诊断写
+ * .harness/evidence/failed/（旧 log 形状，人审排查用，不构成成功证据）。
  */
 
-import { execAsync } from '../../utils/exec';
-import { judgeTestRun } from './test-output';
 import { readPackageJson } from '../../utils/package-json';
 import { errorMessage } from '../../utils/error';
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import { EVIDENCE_DIR_REL } from '../../types/passes-gate';
+import { runAndRecord } from '../verification/record';
 import type {
   PassesGateConfig,
   TaskTestResult,
-  TestResult,
-  PassesGateCheckResult,
-  PassesGateViolation,
 } from '../../types/passes-gate';
 
 
@@ -84,72 +82,6 @@ export class PassesGate {
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
-  // ========================================
-  // AS-006: 纯约束验证接口
-  // ========================================
-
-  /**
-   * 验证测试结果（不运行测试）
-   *
-   * 类似 checkConstraints() 的接口风格：
-   - harness 只负责验证，不负责执行
-   * - 业务层自己运行测试，传入结果
-   *
-   * @param testResult 测试结果（由业务层运行测试后传入）
-   * @returns 验证结果（是否允许标记完成 + 阻断级违规）
-   *
-   * @example
-   * ```typescript
-   * // 下游消费方调用方式
-   * const testResult = await runTestCommand(workDir);  // 消费方自己运行
-   * const passesResult = passesGate.check(testResult); // harness 只验证
-   *
-   * if (!passesResult.allowed) {
-   *   return res.status(400).json({
-   *     error: '约束违规',
-   *     violations: passesResult.violations,
-   *   });
-   * }
-   * ```
-   */
-  check(testResult: TestResult): PassesGateCheckResult {
-    const violations: PassesGateViolation[] = [];
-
-    // 1. 测试未通过 → NO SELF APPROVAL WITHOUT TEST EVIDENCE
-    if (!testResult.passed) {
-      violations.push({
-        id: 'no_self_approval',
-        rule: 'NO SELF APPROVAL WITHOUT TEST EVIDENCE',
-        message: '测试未通过',
-        severity: 'error',
-      });
-    }
-
-    // 2. 缺少证据 → NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION
-    if (this.config.requireEvidence && !testResult.evidence) {
-      violations.push({
-        id: 'no_completion_without_verification',
-        rule: 'NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION',
-        message: '缺少测试证据',
-        severity: 'error',
-      });
-    }
-
-    // 3. 返回结果
-    if (violations.length > 0) {
-      return {
-        allowed: false,
-        violations,
-        testResult,
-      };
-    }
-
-    return {
-      allowed: true,
-      testResult,
-    };
-  }
-
   /**
    * 运行测试（CLI 使用）
    *
@@ -158,10 +90,12 @@ export class PassesGate {
    */
   async runTests(workDir: string): Promise<{
     passed: boolean;
-    passedTests: number;
-    /** 失败用例数；`null` = 命令判负但输出里读不到失败计数（进程被杀 / 输出无汇总行 / buffer 溢出等），不编造成 1 */
+    /** 通过用例数；`null` = 未执行或输出里读不到通过计数（无汇总行），不编造成 1 或 0 */
+    passedTests: number | null;
+    /** 失败用例数；`null` = 未执行或命令判负但输出里读不到失败计数（进程被杀 / 输出无汇总行 / buffer 溢出等），不编造成 1 或 0 */
     failedTests: number | null;
-    totalTests: number;
+    /** 总用例数；`null` = 未执行或通过或失败计数任一未知，不拿 0 或部分计数冒充总数 */
+    totalTests: number | null;
     duration: number;
     failures?: { name: string; message: string }[];
     message?: string;
@@ -174,33 +108,32 @@ export class PassesGate {
       if (!testCommand) {
         return {
           passed: false,
-          passedTests: 0,
-          failedTests: 0,
-          totalTests: 0,
+          passedTests: null,
+          failedTests: null,
+          totalTests: null,
           duration: Date.now() - startTime,
           message: '未检测到测试命令',
         };
       }
 
-      const result = await this.runTest(workDir, testCommand);
-      const duration = Date.now() - startTime;
+      const result = await this.runTest(workDir, testCommand);const duration = Date.now() - startTime;
 
       // 解析测试数量
       const output = result.output || '';
       const passedMatch = output.match(/(\d+) passed/i);
       const failedMatch = output.match(/(\d+) failed/i);
       
-      const passedTests = passedMatch?.[1] ? parseInt(passedMatch[1], 10) : (result.passed ? 1 : 0);
-      // 判负但输出里读不到失败计数 → 如实给 null。旧写法在这里写死 1，于是「命令没跑成」
-      // （进程被杀 / 输出溢出 / 无汇总行）在屏幕上长成「1 个用例失败」，把人往查测试上引
-      // （2026-09-30 实发：一次非零退出被显示成 201/202 失败 1，实际没有任何用例红）。
+      // 无汇总行时计数如实给 null，不推断测试数量（退出 0 只代表命令退出观察，
+      // 不代表跑过 N 个用例）；judgeTestRun 的退出码为主 + 文本交叉否决契约不动。
+      const passedTests = passedMatch?.[1] ? parseInt(passedMatch[1], 10) : null;
       const failedTests = failedMatch?.[1] ? parseInt(failedMatch[1], 10) : (result.passed ? 0 : null);
+      const totalTests = passedTests !== null && failedTests !== null ? passedTests + failedTests : null;
 
       return {
         passed: result.passed,
         passedTests,
         failedTests,
-        totalTests: passedTests + (failedTests ?? 0),
+        totalTests,
         duration,
         failures: result.failures?.map(f => ({ name: f, message: f })),
         message: result.passed ? '测试通过' : '测试失败',
@@ -208,9 +141,9 @@ export class PassesGate {
     } catch (error) {
       return {
         passed: false,
-        passedTests: 0,
+        passedTests: null,
         failedTests: null,
-        totalTests: 0,
+        totalTests: null,
         duration: Date.now() - startTime,
         message: errorMessage(error),
       };
@@ -219,68 +152,29 @@ export class PassesGate {
 
   /**
    * 运行测试
+   *
+   * 执行与记录收在 verification/record.ts 的 runAndRecord：退出码来自执行器
+   * 自己的观察；判过才写结构化成功记录（test-*.json），判负只写失败诊断
+   * （failed/failed-*.log）——失败输出不再与成功证据同形（P0 修复）。
    */
-  private async runTest(workDir: string, command?: string): Promise<TaskTestResult> {
-    const testCommand = command || this.config.testCommand || await detectTestCommand(workDir);
+  private async runTest(workDir: string, testCommand: string): Promise<TaskTestResult> {
     const timestamp = new Date();
 
-    // 探测失败 fail-closed：与 runTests 的「未检测到测试命令」分支同形状
-    if (!testCommand) {
-      return {
-        passed: false,
-        command: '',
-        output: '未检测到测试命令',
-        timestamp,
-      };
-    }
-
-    let exitCode = 0;
-    let output = '';
-
-    try {
-      const result = await execAsync(testCommand, {
-        cwd: workDir,
-        maxBuffer: 10 * 1024 * 1024, // 10MB buffer
-      });
-      output = result.stdout + result.stderr;
-    } catch (error) {
-      // 非零退出（超时 / buffer 溢出等执行失败也落这里）：判定依据就是退出码，文本不参与。
-      // exec 的 rejection 形状是 Error & { code?, stdout?, stderr? }，逐字段窄化取数
-      const execError = error as { code?: unknown; stdout?: unknown; stderr?: unknown };
-      exitCode = typeof execError.code === 'number' ? execError.code : 1;
-      output = (typeof execError.stdout === 'string' ? execError.stdout : '')
-        + '\n' + (typeof execError.stderr === 'string' ? execError.stderr : '');
-    }
-
-    const { passed, failures } = judgeTestRun({
-      exitCode,
-      output,
+    const run = await runAndRecord({
+      command: testCommand,
+      cwd: workDir,
+      evidenceDir: path.join(workDir, EVIDENCE_DIR_REL),
       allowPartialPass: this.config.allowPartialPass,
     });
 
     return {
-      passed,
+      passed: run.passed,
       command: testCommand,
-      output,
-      failures,
+      output: run.output,
+      failures: run.failures,
       timestamp,
-      evidence: await this.generateEvidence(workDir, output),
+      evidence: run.recordPath ?? run.diagnosticPath,
     };
-  }
-
-  /**
-   * 生成测试证据
-   */
-  private async generateEvidence(workDir: string, output: string): Promise<string> {
-    const evidenceDir = path.join(workDir, EVIDENCE_DIR_REL);
-    await fs.mkdir(evidenceDir, { recursive: true });
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const evidenceFile = path.join(evidenceDir, `test-${timestamp}.log`);
-
-    await fs.writeFile(evidenceFile, output);
-
-    return evidenceFile;
   }
 
 }

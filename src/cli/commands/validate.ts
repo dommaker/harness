@@ -1,21 +1,21 @@
 /**
  * harness validate 命令
- * 
- * 验证检查点是否满足
+ *
+ * 验证检查点是否满足（执行面经统一事实层装配：ADR-0044——
+ * 检查点加载、命令策略与执行共用 run-facts 链路；本命令只负责打印与退出码。
  */
 
 import chalk from 'chalk';
-import * as fs from 'fs/promises';
 import * as path from 'path';
-import * as yaml from '../../utils/yaml';
-import { CheckpointValidator, assertCheckpointShape } from '../../core/validators/checkpoint';
+import { createRun } from '../../core/run-facts/run';
+import { runCheckpointValidation, loadCheckpointsFile } from '../../core/run-facts/checkpoint-run';
 import {
-  createCommandExecutionPolicy,
   formatCommandPlan,
   planCommandsFromCheckpoints,
 } from '../../core/command-execution-policy';
 import type { Checkpoint, CheckpointContext } from '../../types/checkpoint';
 import { log, processIO, type CommandIO, type CommandResult } from '../command-contract';
+import { isCIEnvironment } from '../ci-policy';
 import { DEFAULT_CHECKPOINT_FILE } from './scaffold-templates';
 
 export interface ValidateOptions {
@@ -28,27 +28,12 @@ export interface ValidateOptions {
 }
 
 /**
- * 加载检查点配置
- *
- * 缺失（ENOENT）= 合法空（返回 []）；YAML 损坏 / 读取失败（权限等）= 抛出
- * （fail-fast：损坏 ≠ 缺失，损坏被报成「未找到」会让门禁在脏配置上永远放行）。
+ * 加载检查点配置；ENOENT 提示行保持既有输出。
  */
 async function loadCheckpoints(filePath: string, io: CommandIO): Promise<Checkpoint[]> {
-  let content: string;
-  try {
-    content = await fs.readFile(filePath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      log(io, chalk.yellow(`⚠️  未找到检查点文件: ${filePath}`));
-      return [];
-    }
-    throw error;
-  }
-  const data = yaml.load(content) as { checkpoints?: unknown } | null;
-  const checkpoints = (data as { checkpoints?: unknown } | null)?.checkpoints ?? [];
-  // 逐条按 type 校验 config 必填字段（fail-fast 指名字段，不 as 强转蒙混）
-  assertCheckpointShape(checkpoints, filePath);
-  return checkpoints;
+  return loadCheckpointsFile(filePath, missing => {
+    log(io, chalk.yellow(`⚠️  未找到检查点文件: ${missing}`));
+  });
 }
 
 /**
@@ -63,7 +48,7 @@ export async function validate(
   const projectPath = options.projectPath || process.cwd();
   const checkpointFile = options.file || path.join(projectPath, DEFAULT_CHECKPOINT_FILE);
 
-  // 加载检查点
+  // 加载检查点（缺省文件缺失 = 合法空；损坏照旧抛错）
   const checkpoints = await loadCheckpoints(checkpointFile, io);
 
   if (checkpoints.length === 0) {
@@ -87,21 +72,17 @@ export async function validate(
     formatCommandPlan(commandPlan).forEach(line => log(io, chalk.gray(line)));
   }
 
-  // 构建上下文
-  const context: CheckpointContext = {
-    projectPath,
-    workdir: projectPath,
-    commandPolicy: createCommandExecutionPolicy({ readOnly: options.readOnly }),
-  };
+  // 统一装配 + 验证执行（ADR-0044）：CheckpointValidator 复用（ADR-0036 分工不动），
+  // commandPolicy 经 createRun 装配——授权只来自 CLI flag，仓内 YAML 不作授权来源
+  const run = createRun({ projectPath, readOnly: options.readOnly, source: 'cli' });
+  const context: Partial<CheckpointContext> = {};
+  const { results } = await runCheckpointValidation(run, { checkpoints, context });
 
-  // 执行验证
-  const validator = new CheckpointValidator();
-  const results = [];
   const failedIds: string[] = [];
 
-  for (const checkpoint of checkpoints) {
-    const result = await validator.validate(checkpoint, context);
-    results.push(result);
+  for (let i = 0; i < checkpoints.length; i++) {
+    const checkpoint = checkpoints[i];
+    const result = results[i];
 
     if (result.passed) {
       log(io, chalk.green(`✅ ${checkpoint.id}: 通过`));
@@ -153,9 +134,10 @@ export async function validate(
     return { kind: 'fail', reason: `${failed} 个检查点未通过: ${failedIds.join(', ')}` };
   }
   if (skippedCount > 0) {
-    // read-only 无实际失败但有未评估：返回 skip（退出 0）而非 ok——不把「未完整验证」当验证通过
+    // read-only 无实际失败但有未评估：返回 skip（退出 0）而非 ok——不把「未完整验证」当验证通过；
+    // CI 中升级为 incomplete（退出 2，必需验证未完成，见 2026-12-12 评估 §5.6）
     return {
-      kind: 'skip',
+      kind: isCIEnvironment() ? 'incomplete' : 'skip',
       reason: `--read-only: ${skippedCount} 个检查点未完整验证（命令未执行）`,
     };
   }

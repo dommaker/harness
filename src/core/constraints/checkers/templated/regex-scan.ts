@@ -11,7 +11,7 @@
  * - scope（可选）：'diff' | 'content'，缺省 'diff'
  */
 
-import { formatEvidence, type CheckDetail, type CheckEnv, type ConstraintCheck, type TemplatedCheckerFactory } from '../types';
+import { formatEvidence, type CheckerOutcome, type CheckEnv, type ConstraintCheck, type TemplatedCheckerFactory } from '../types';
 import { globToRegExp } from '../../../../utils/glob-match';
 import type { ParsedDiffLine } from '../../../../utils/diff-parse';
 import { clip } from '../../../../utils/clip';
@@ -30,9 +30,9 @@ function collectAddedLines(lines: ParsedDiffLine[], inScope: (file: string) => b
     .map(l => ({ file: l.file, line: l.text }));
 }
 
-function hitEvidence(pattern: RegExp, hits: string[]): CheckDetail {
+function hitEvidence(pattern: RegExp, hits: string[]): CheckerOutcome {
   return {
-    pass: false,
+    kind: 'fail',
     evidence: formatEvidence(`命中禁用模式 /${pattern.source}/`, hits),
   };
 }
@@ -84,7 +84,7 @@ export const regexScan: TemplatedCheckerFactory = {
       async evaluate(env) {
         if (scope === 'content') {
           const hits = scanChangedFiles(env);
-          return hits.length > 0 ? hitEvidence(pattern, hits) : true;
+          return hits.length > 0 ? hitEvidence(pattern, hits) : { kind: 'pass', evidence: [] };
         }
 
         // scope='diff'：staged diff 新增行；diff 为空/不可用 → 退化变更文件内容扫描
@@ -104,7 +104,7 @@ export const regexScan: TemplatedCheckerFactory = {
           const hits = scanChangedFiles(env);
           if (hits.length > 0) return hitEvidence(pattern, hits);
         }
-        return true;
+        return { kind: 'pass', evidence: [] };
       },
     };
   },

@@ -36,12 +36,6 @@ export interface PassesGateConfig {
 
 /**
  * 测试结果（PassesGate.runTests 的产出：harness 真跑测试命令后的运行结果）
- *
- * 与 TestResult 的边界（近同构七字段是刻意不合一，班次 3 Phase 5 划界）：
- * 本类型是 **harness 产出**（runTests 返回值），command 必填（跑过的命令）、
- * 带 timestamp；TestResult 是 **调用方自备输入**（check() 形参，业务层跑完测试
- * 喂给 harness 判定），command 可选、可带 coverage（harness 只回显不取数）。
- * 产出与输入角色不同，字段可选性正是契约差异，合一必破其中一边的公共面。
  */
 export interface TaskTestResult {
   /** 是否通过 */
@@ -67,71 +61,4 @@ export interface TaskTestResult {
   
   /** 证据路径 */
   evidence?: string;
-}
-
-// ========================================
-// AS-006: 纯约束验证接口
-// ========================================
-
-/**
- * 测试结果输入（用于 check() 方法：调用方自备的运行结果，harness 只验证不再跑）
- * 
- * 业务层运行测试后传入，harness 只验证结果。与 TaskTestResult 的边界见其注释
- * （本类型 = 输入面，command/coverage 可选；TaskTestResult = runTests 产出面）。
- */
-export interface TestResult {
-  /** 是否通过（必填） */
-  passed: boolean;
-
-  /** 测试命令（可选，用于记录） */
-  command?: string;
-
-  /** 覆盖率（调用方自备数据，check() 不读它、只随 testResult 原样回显；harness 不取数不执法，ADR-0015） */
-  coverage?: number;
-
-  /** 证据路径（可选） */
-  evidence?: string;
-
-  /** 失败列表（可选） */
-  failures?: string[];
-
-  /** 测试输出（可选） */
-  output?: string;
-
-  /** 错误信息（可选） */
-  error?: string;
-
-  /** 执行时间（可选） */
-  duration?: number;
-}
-
-/**
- * PassesGate 验证违规
- */
-export interface PassesGateViolation {
-  /** 约束 ID */
-  id: string;
-
-  /** 约束规则 */
-  rule: string;
-
-  /** 中文消息 */
-  message: string;
-
-  /** 约束严重性（PassesGate 违规恒为阻断级） */
-  severity: 'error';
-}
-
-/**
- * PassesGate check() 结果
- */
-export interface PassesGateCheckResult {
-  /** 是否允许标记完成 */
-  allowed: boolean;
-
-  /** 阻断级违规列表 */
-  violations?: PassesGateViolation[];
-
-  /** 原始测试结果 */
-  testResult?: TestResult;
 }

@@ -7,8 +7,10 @@
  * 使用真实临时目录（getEffectiveConstraints/ProjectConfigLoader 读真实 fs）。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import * as path from 'path';
 import type { ExecutionTrace } from '../../../types/trace';
 import {
@@ -112,10 +114,10 @@ describe('buildConstraintsUsageReport', () => {
     // 零触发（未出现在 trace 的 check 约束）
     expect(byId.get('docs_freshness')?.kind).toBe('zero_trigger');
 
-    // 不可评估 · 全部 skip（证据不可用/约定未采用不再分列，harness#183 起无 flag 型约束）
+    // 不可评估 · 全部 skip（v1 无 reasonCode → 归 not_applicable/历史 skip 组，ADR-0046）
     const flagC = byId.get('no_completion_without_verification');
     expect(flagC?.kind).toBe('unevaluable');
-    expect(flagC?.reason).toContain('约定未采用或证据不可用');
+    expect(flagC?.reason).toContain('约定未采用');
 
     // 不可评估 · 同口径
     const probeC = byId.get('capability_sync');
@@ -204,7 +206,9 @@ describe('constraintsReport CLI', () => {
 
     const content = fs.readFileSync(exportPath, 'utf-8');
     expect(content).toContain('harness 版本');
-    expect(content).toContain('| id | total | pass | fail | skip |');
+    // ADR-0046 五轴分类表头 + 机器可读基线块
+    expect(content).toContain('| id | total | pass | fail | n/a | unknown | not_run | failed | evaluated |');
+    expect(content).toContain('harness-constraints-baseline/v1');
     expect(content).toContain('no_test_simplification');
     expect(content).toContain('高噪');
     // 脱敏：不包含项目路径

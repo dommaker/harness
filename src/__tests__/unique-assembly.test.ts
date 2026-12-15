@@ -1,20 +1,9 @@
-/**
- * 唯一生产装配入口（P1.1）：checker 的 trace 接线只写一次
- *
- * 旧实现里 `new ConstraintChecker(new TraceCollector({ projectPath }))` 抄在
- * bootstrap.ts（assembleHarness）、cli/commands/check.ts、cli/commands/report.ts
- * 三处——trace 接线散在多处，改接线点要同步多处，漏一处就是静默不写 trace。
- *
- * 新契约：bootstrap 导出唯一装配函数 `assembleConstraintChecker(projectPath)`，
- * 全部生产调用方（含 bootstrapHarness 两入口）经它取接线好的 checker。
- * 本闸 = 一道源形状闸（装配点唯一）+ 一道行为闸（经唯一装配点拿到的
- * checker 确实把 trace 写到锚定的项目根——不是结构性空断言）。
- */
+/** checker/trace 构造点白名单 + bootstrap 真实写 trace 的行为验证。 */
 
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { assembleConstraintChecker } from '../bootstrap';
+import { bootstrapHarnessSync } from '../bootstrap/bootstrap';
 
 const SRC_DIR = path.resolve(__dirname, '..');
 const BOOTSTRAP_DIR = path.join(SRC_DIR, 'bootstrap');
@@ -34,14 +23,16 @@ function listProductionTsFiles(dir: string): string[] {
 }
 
 describe('唯一生产装配入口（P1.1）', () => {
-  it('装配点唯一：checker 直建与 trace 接线只在 bootstrap/（白名单见下）', () => {
+  it('装配点唯一：checker 直建与 trace 接线只在 bootstrap/ 与 run-facts/（白名单见下）', () => {
     // 白名单（豁免理由随站点）：
-    // - core/constraints/checker.ts：getInstance() 自构造未接线默认实例——公共兼容出口，
+    // - core/constraints/checker.ts：checkConstraint() 自构造未接线默认实例——公共兼容出口，
     //   只评估不写 trace，不是生产接线点
+    // - core/run-facts/run.ts：CLI/库执行面的 createRun 装配点。
     // - monitoring/：TraceCollector 的本体实现就在这一层
     // - pretool-use-hook.ts：provider PreToolUse 执法脚本的独立组合根（ADR-0031），
     //   与 check/report 的 checker 接线不是同一件事
     const SELF_CONSTRUCT = path.join(SRC_DIR, 'core', 'constraints', 'checker.ts');
+    const RUN_ASSEMBLY = path.join(SRC_DIR, 'core', 'run-facts', 'run.ts');
     const MONITORING_DIR = path.join(SRC_DIR, 'monitoring') + path.sep;
     const PRETOOL_HOOK = path.join(SRC_DIR, 'pretool-use-hook.ts');
     const offenders: string[] = [];
@@ -53,7 +44,7 @@ describe('唯一生产装配入口（P1.1）', () => {
       if (/new\s+ConstraintChecker\s*\(\s*new\s+TraceCollector\s*\(/.test(source)) {
         offenders.push(`${rel}: trace 接线对`);
       }
-      if (/new\s+ConstraintChecker\s*\(/.test(source) && file !== SELF_CONSTRUCT) {
+      if (/new\s+ConstraintChecker\s*\(/.test(source) && file !== SELF_CONSTRUCT && file !== RUN_ASSEMBLY) {
         offenders.push(`${rel}: new ConstraintChecker`);
       }
       if (
@@ -67,31 +58,22 @@ describe('唯一生产装配入口（P1.1）', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('check.ts 与 report.ts 经唯一装配函数取 checker', () => {
+  it('check.ts 与 report.ts 经 createRun + runConstraintChecks 执行，trace 记录器经 bootstrap 取', () => {
     for (const name of ['cli/commands/check.ts', 'cli/commands/report.ts']) {
       const source = fs.readFileSync(path.join(SRC_DIR, name), 'utf-8');
-      expect(source).toMatch(/assembleConstraintChecker\s*\(/);
+      expect(source).toMatch(/createRun\s*\(/);
+      expect(source).toMatch(/runConstraintChecks/);
+      expect(source).toMatch(/createTraceRecorder/);
       expect(source).toMatch(/from\s+'[^']*bootstrap'/);
+      expect(source).not.toMatch(/new\s+TraceCollector\s*\(/);
     }
-  });
-
-  it('bootstrap.ts 内部：checker 直建只有装配函数一处，assembleHarness 不得回退 inline', () => {
-    const source = fs.readFileSync(path.join(BOOTSTRAP_DIR, 'bootstrap.ts'), 'utf-8');
-    // 全文件 trace 接线对恰一处（在 assembleConstraintChecker 体内）
-    const wiringPairs = source.match(/new\s+ConstraintChecker\s*\(\s*new\s+TraceCollector\s*\(/g) ?? [];
-    expect(wiringPairs).toHaveLength(1);
-    // assembleHarness 体内不得直建 checker / TraceCollector——
-    // 否则它绕开装配函数重新 inline，第一道闸因整目录豁免而看不见
-    const assembleBody = source.split('function assembleHarness')[1]?.split('\n}')[0] ?? '';
-    expect(assembleBody).not.toMatch(/new\s+ConstraintChecker\s*\(/);
-    expect(assembleBody).not.toMatch(/new\s+TraceCollector\s*\(/);
   });
 
   it('行为：经唯一装配点拿到的 checker 把 trace 写到锚定项目根', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-unique-assembly-'));
     try {
       fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
-      const checker = assembleConstraintChecker(dir);
+      const checker = bootstrapHarnessSync(dir).checker;
       await checker.checkConstraints({ operation: 'file_modification', projectPath: dir }, null);
       const traceFile = path.join(dir, '.harness', 'logs', 'traces.log');
       expect(fs.existsSync(traceFile)).toBe(true);

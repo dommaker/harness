@@ -270,8 +270,9 @@ export function renderContextDoc(dir: string): string {
   return `# ${dirName}
 
 > 此文件描述 ${dir} 目录的职责和上下文
-> 请阅读本目录的源代码，然后填写以下各节。
-> 如果使用 AI 编码助手，将本文件内容作为 prompt 请求它分析并填写。
+> 更新前先列出文档当前说法、代码实际情况和可核对证据。
+> 代码改动直接涉及的事实时同步更新，并与代码一起评审。
+> 后台自主修改先列出原因、证据和文件范围，经人批准后执行。
 
 ## 职责
 
@@ -324,8 +325,11 @@ export const DEFAULT_CHECKPOINTS: Checkpoint[] = [
   },
 ];
 
-/** 检查点文件的相对路径约定（validate 的缺省读取面与 init 的落盘面同一处） */
-export const DEFAULT_CHECKPOINT_FILE = '.harness/checkpoints.yml';
+/**
+ * 检查点文件的相对路径约定（validate 的缺省读取面与 init 的落盘面同一处）。
+ * 正本住 core/run-facts/checkpoint-run（ADR-0044：加载链归统一事实层），此处 re-export。
+ */
+export { DEFAULT_CHECKPOINTS_FILE as DEFAULT_CHECKPOINT_FILE } from '../../core/run-facts/checkpoint-run';
 
 /** checkpoints.yml 正文 */
 export function renderCheckpoints(): string {

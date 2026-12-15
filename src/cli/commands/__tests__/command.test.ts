@@ -6,12 +6,12 @@
  */
 
 import { executeCommand } from '../command';
-import { createCommandGate } from '../../../gates/command';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { CommandGate } from '../../../gates/command';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { decide, fakeGate } from './gate-decision';
 
-jest.mock('../../../gates/command', () => ({
-  createCommandGate: jest.fn(),
+jest.mock('../../../gates/command', () => ({ CommandGate: jest.fn() }));
+jest.mock('../../../gates/blacklist-rules', () => ({
   DEFAULT_COMMAND_BLACKLIST: [
     { id: 'rule-1', level: 'block', message: 'No rm -rf', category: 'destructive', pattern: 'rm -rf' },
     { id: 'rule-2', level: 'warn', message: 'No DROP TABLE', category: 'database', pattern: 'DROP TABLE' },
@@ -26,21 +26,21 @@ jest.mock('chalk', () => ({
   gray: jest.fn((s: string) => s),
 }));
 
-const mockCreateGate = createCommandGate as jest.MockedFunction<typeof createCommandGate>;
+const MockCommandGate = CommandGate as jest.MockedClass<typeof CommandGate>;
 
 /**
- * 替身工厂：命令穿过统一接口，替身产决策而非裸报告。
+ * 替身工厂：默认判定与 --level 共用同一台实例。
  * `--level` 与默认分支共用这一台实例（#135），故等级也从替身上取。
  */
 function mockGate(
   report: { passed: boolean; message: string; details?: Record<string, any> },
   level: 'high' | 'medium' | 'low' = 'low',
-): { evaluate: jest.Mock; getRiskLevel: jest.Mock } {
+): { check: jest.Mock; scan: jest.Mock; getRiskLevel: jest.Mock } {
   const gate = {
     ...fakeGate(decide('command', report.passed, report.message, report.details)),
     getRiskLevel: jest.fn().mockReturnValue(level),
   };
-  mockCreateGate.mockReturnValue(gate as any);
+  MockCommandGate.mockImplementation(() => gate as any);
   return gate;
 }
 
@@ -173,7 +173,7 @@ describe('command command', () => {
       const result = await executeCommand('danger-cmd', { level: true }, io);
 
       expect(gate.getRiskLevel).toHaveBeenCalledWith('danger-cmd');
-      expect(mockCreateGate).toHaveBeenCalledTimes(1);
+      expect(MockCommandGate).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ kind: 'fail', reason: expect.stringContaining('risk level is high') });
     });
   });

@@ -357,6 +357,71 @@ describe('内置 checker 共享同一内容读取与 diff 解析', () => {
   });
 });
 
+describe('观察代际（ADR-0045 Phase 3）：副作用后清单/内容失效，diff 解析保留', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-snapshot-gen-'));
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'export const a = 1;\n', 'utf-8');
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('代际 0 起；invalidate 推进代际并清空清单缓存（重遍历见到新文件）', () => {
+    const snap = createProjectSnapshot(dir);
+    expect(snap.generation()).toBe(0);
+    expect(snap.files()).not.toContain('src/added.ts');
+
+    snap.invalidate();
+    expect(snap.generation()).toBe(1);
+
+    fs.writeFileSync(path.join(dir, 'src', 'added.ts'), 'export const b = 2;\n', 'utf-8');
+    expect(snap.files()).toContain('src/added.ts'); // 旧清单已被清空，重遍历读到新文件
+  });
+
+  it('invalidate 清空内容缓存：副作用修改后 content() 重读到新内容', () => {
+    const snap = createProjectSnapshot(dir);
+    expect(snap.content('src/a.ts')).toBe('export const a = 1;\n');
+
+    snap.invalidate();
+    fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'export const a = 2;\n', 'utf-8');
+    expect(snap.content('src/a.ts')).toBe('export const a = 2;\n');
+    expect(snap.generation()).toBe(1);
+  });
+
+  it('diff 解析缓存不受 invalidate 影响（绑定 run 初 staged diff）', () => {
+    const snap = createProjectSnapshot(dir);
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,1 +1,2 @@',
+      ' const x = 1;',
+      '+const y = 2;',
+    ].join('\n');
+    const before = diffParseCalls();
+    const first = snap.parseDiff(diff);
+    snap.invalidate();
+    expect(snap.parseDiff(diff)).toBe(first); // 同一份解析结果复用，不重解析
+    expect(diffParseCalls() - before).toBe(1);
+  });
+
+  it('无副作用时缓存依旧生效：重复 files()/content() 不重复遍历/读取', () => {
+    const snap = createProjectSnapshot(dir);
+    const walks = walkCalls();
+    const reads = readsOf('src/a.ts');
+    snap.files();
+    snap.files();
+    snap.content('src/a.ts');
+    snap.content('src/a.ts');
+    expect(walkCalls() - walks).toBe(1);
+    expect(readsOf('src/a.ts') - reads).toBe(1);
+  });
+});
+
 describe('glob 编译时机与跨 run 隔离', () => {
   let dir: string;
 

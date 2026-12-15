@@ -15,6 +15,7 @@
 
 import type { Constraint } from '../../../types/constraint';
 import type { ConstraintCheck } from './types';
+import { ConstraintCheckFaultError } from './types';
 import { getAllConstraints, isGateConstraint } from '../definitions';
 
 import { noCompletionWithoutVerification } from './no-completion-without-verification';
@@ -24,7 +25,9 @@ import { contextDocSync } from './context-doc-sync';
 import { docsFreshness } from './docs-freshness';
 import { noHardcodedCredentials } from './no-hardcoded-credentials';
 import { governancePresence } from './governance-presence';
-import { regexScan, fileExists, execScript } from './templated';
+import { regexScan } from './templated/regex-scan';
+import { fileExists } from './templated/file-exists';
+import { execScript } from './templated/exec';
 import type { TemplatedCheckerFactory } from './types';
 
 const CHECKS: ConstraintCheck[] = [
@@ -104,7 +107,8 @@ export function getConstraintCheck(idOrConstraint: string | Constraint): Constra
     const templateId = idOrConstraint.checker;
     const factory = templateId ? TEMPLATES.get(templateId) : undefined;
     if (!factory) {
-      throw new Error(
+      throw new ConstraintCheckFaultError(
+        'CheckerUnregistered',
         `[harness] 约束注册表闭环校验失败：应用层约束 "${idOrConstraint.id}" 引用的 checker 模板 ` +
         `"${templateId ?? '（未填写）'}" 未注册。请在 checkers/templated/ 中实现并注册。`
       );
@@ -114,14 +118,8 @@ export function getConstraintCheck(idOrConstraint: string | Constraint): Constra
   return registry.get(idOrConstraint.id);
 }
 
-/**
- * 已注册的检查实现数量（诊断/测试用）
- */
-export function registeredCheckCount(): number {
-  return registry.size;
-}
-
 export {
+  ConstraintCheckFaultError,
   buildCheckEnv,
   normalizeCheckOutcome,
   findMissingInputs,
@@ -132,6 +130,7 @@ export type {
   ConstraintCheck,
   TemplatedCheckerFactory,
   CheckEnv,
+  CheckerOutcome,
   CheckOutcome,
   CheckDetail,
   CheckSkip,

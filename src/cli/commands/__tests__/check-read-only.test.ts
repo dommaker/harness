@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { check } from '../check';
 import type { CheckOptions } from '../check';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { createProjectFixture } from '../../../test-setup/project-fixture';
 
 const APP_YML = (command: string): string => [
@@ -43,8 +43,17 @@ const asOptions = (o: Record<string, unknown>): CheckOptions => o as unknown as 
 
 describe('check × read-only（D3）', () => {
   let io: CapturingIO;
+
+  // CI 环境隔离：check 在 CI 中会把 read-only 未评估升级为 incomplete——
+  // 本套件既有用例断言本地 no-op 语义，须显式清掉 CI 变量（仓内 CI 跑测试时自带 CI=true）
+  const originalCI = process.env.CI;
   beforeEach(() => {
     io = captureIO();
+    delete process.env.CI;
+  });
+  afterAll(() => {
+    if (originalCI === undefined) delete process.env.CI;
+    else process.env.CI = originalCI;
   });
 
   it('普通模式：运行前列出将执行的声明命令，默认仍执行', async () => {
@@ -71,6 +80,18 @@ describe('check × read-only（D3）', () => {
     // 不打「✅ 约束检查通过」结论行（假绿防线）
     expect(out).not.toContain('✅ 约束检查通过');
     expect(result.kind).toBe('skip');
+  });
+
+  it('CI 中 --read-only 有未评估约束：kind=incomplete（必需验证未完成，bin 退出 2；§5.6）', async () => {
+    process.env.CI = 'true';
+    const { root, marker } = projectWith(markerCommand('MARKER'));
+    const result = await check(asOptions({ staged: false, projectPath: root, readOnly: true }), io);
+    const out = io.outText();
+
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(result.kind).toBe('incomplete');
+    expect(result.kind === 'incomplete' && result.reason).toContain('not evaluated');
+    expect(out).toContain('必需验证未完成');
   });
 
   it('无声明命令的项目：清单零噪声，read-only 也不改 kind', async () => {

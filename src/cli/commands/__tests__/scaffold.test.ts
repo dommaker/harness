@@ -11,10 +11,12 @@
  *    目标路径、三态文案与冲突片段。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as path from 'path';
 import * as yaml from '../../../utils/yaml';
 import chalk from 'chalk';
-import { captureIO, type CapturingIO } from '../../command-contract';
+
 import {
   GITHUB_ACTIONS_SNIPPET,
   GITLAB_CI_SNIPPET,
@@ -213,10 +215,13 @@ describe('init 的脚手架 plan 站点面', () => {
     expect(changelogFile(PROJECT, 'simple').content).not.toContain('Keep a Changelog');
   });
 
-  it('CONTEXT.md 模板按目录渲染', () => {
+  it('CONTEXT.md 模板要求随代码同步事实，仅后台自主修改走人审', () => {
     const content = contextDocFile(PROJECT, 'src').content;
     expect(content).toContain('# src');
     expect(content).toContain('## 职责');
+    expect(content).toContain('代码改动直接涉及的事实时同步更新，并与代码一起评审');
+    expect(content).toContain('后台自主修改先列出原因、证据和文件范围，经人批准后执行');
+    expect(content).not.toContain('先由人确认需要更新的文件和范围');
   });
 });
 

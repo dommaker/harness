@@ -252,7 +252,7 @@ describe('KnowledgeQuery', () => {
       }
     });
 
-    it('同日重复 query（clearCache 后）去重：零写入、回调不重复触发', () => {
+    it('同日跨查询实例重复 query 去重：零写入、回调不重复触发', () => {
       store.save(makeEntry());
       const lifecycle = new KnowledgeLifecycle(store);
       const events: string[] = [];
@@ -262,7 +262,7 @@ describe('KnowledgeQuery', () => {
       query.query(budget());
       expect(events).toEqual(['DEC-001']);
 
-      query.clearCache(); // 绕过缓存命中，让引用记账真实再跑一次
+      query = new KnowledgeQuery(store, lifecycle);
       const { restore, assertNoRealBatch } = spyWritePath();
       try {
         const result = query.query(budget());
@@ -409,14 +409,15 @@ describe('KnowledgeQuery', () => {
       expect(fresh.entries.map(e => e.id)).toEqual(['DEC-002', 'DEC-003']);
       expect(fresh.truncated).toBe(true);
 
-      // 剥成旧格式（外部旧库现场）
+      // 剥成旧格式（外部旧库现场）：剥 tokenCount、写成裸条目数组（v2 之前的正形）
       const indexPath = path.join(tempDir, 'index.json');
-      const raw = JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
-      fs.writeFileSync(indexPath, JSON.stringify(raw.map((e: Record<string, unknown>) => {
+      const doc = JSON.parse(fs.readFileSync(indexPath, 'utf-8'));
+      const entries = (Array.isArray(doc) ? doc : doc.entries).map((e: Record<string, unknown>) => {
         const rest = { ...e };
         delete rest.tokenCount;
         return rest;
-      }), null, 2), 'utf-8');
+      });
+      fs.writeFileSync(indexPath, JSON.stringify(entries, null, 2), 'utf-8');
 
       const fallback = query.query(budget({ maxEntries: 2 }));
       expect(fallback.entries.map(e => e.id)).toEqual(fresh.entries.map(e => e.id));
@@ -426,126 +427,6 @@ describe('KnowledgeQuery', () => {
         estimateTokens('y'.repeat(1000)) + estimateTokens('B') +
         estimateTokens('x'.repeat(60)) + estimateTokens('A'),
       );
-    });
-  });
-
-  describe('estimateTokens', () => {
-    it('should estimate CJK characters at ~2 tokens', () => {
-      const tokens = query.estimateTokens('你好世界'); // 4 CJK chars
-      expect(tokens).toBe(8);
-    });
-
-    it('should estimate ASCII characters at ~0.25 tokens', () => {
-      const tokens = query.estimateTokens('hello'); // 5 ASCII chars
-      expect(tokens).toBe(2); // ceil(1.25)
-    });
-
-    it('should handle mixed content', () => {
-      const tokens = query.estimateTokens('hello你好');
-      // 5 ASCII * 0.25 = 1.25, 2 CJK * 2 = 4, total = 5.25, ceil = 6
-      expect(tokens).toBe(6);
-    });
-  });
-
-  describe('clearCache', () => {
-    it('should clear the cache', () => {
-      store.save(makeEntry());
-
-      const budget: QueryBudget = {
-        phase: 'test',
-        maxTokens: 10000,
-        maxEntries: 10,
-        focusTypes: ['decision'],
-      };
-
-      query.query(budget);
-      query.clearCache();
-
-      const result = query.query(budget);
-      expect(result.fromCache).toBe(false);
-    });
-  });
-
-  describe('queryByMode', () => {
-    it('should filter by consumptionMode', () => {
-      store.save(makeEntry({ id: 'RUL-001', consumptionMode: 'rule', title: 'Rule' }));
-      store.save(makeEntry({ id: 'REF-001', consumptionMode: 'reference', title: 'Ref' }));
-      store.save(makeEntry({ id: 'SIG-001', consumptionMode: 'signal', title: 'Signal' }));
-
-      const rules = query.queryByMode('rule');
-      expect(rules).toHaveLength(1);
-      expect(rules[0].id).toBe('RUL-001');
-    });
-
-    it('should combine with additional filter', () => {
-      store.save(makeEntry({ id: 'REF-001', consumptionMode: 'reference', tags: ['arch'] }));
-      store.save(makeEntry({ id: 'REF-002', consumptionMode: 'reference', tags: ['api'] }));
-
-      const refs = query.queryByMode('reference', { tags: ['arch'] });
-      expect(refs).toHaveLength(1);
-      expect(refs[0].id).toBe('REF-001');
-    });
-  });
-
-  describe('consume', () => {
-    it('should return rules, references, and context', () => {
-      store.save(makeEntry({ id: 'RUL-001', consumptionMode: 'rule', title: 'Port Rule' }));
-      store.save(makeEntry({
-        id: 'REF-001', consumptionMode: 'reference', title: 'Architecture',
-        content: 'The API uses TypeScript and REST endpoints',
-      }));
-      store.save(makeEntry({
-        id: 'CTX-001', consumptionMode: 'context', title: 'Env',
-        applicablePhases: ['build'],
-      }));
-
-      const result = query.consume({ requirementText: 'API TypeScript', phase: 'build' });
-      expect(result.rules).toHaveLength(1);
-      expect(result.rules[0].id).toBe('RUL-001');
-      expect(result.references.length).toBeGreaterThanOrEqual(1);
-      expect(result.context).toHaveLength(1);
-      expect(result.context[0].id).toBe('CTX-001');
-    });
-
-    it('should filter context by phase', () => {
-      store.save(makeEntry({
-        id: 'CTX-001', consumptionMode: 'context', title: 'Build Config',
-        applicablePhases: ['build'],
-      }));
-      store.save(makeEntry({
-        id: 'CTX-002', consumptionMode: 'context', title: 'Deploy Config',
-        applicablePhases: ['deploy'],
-      }));
-
-      const result = query.consume({ phase: 'build' });
-      expect(result.context).toHaveLength(1);
-      expect(result.context[0].id).toBe('CTX-001');
-    });
-
-    it('should return empty references when no requirementText', () => {
-      store.save(makeEntry({ id: 'REF-001', consumptionMode: 'reference' }));
-      const result = query.consume({});
-      // With no text filter, returns up to 3
-      expect(result.references.length).toBeLessThanOrEqual(3);
-    });
-  });
-
-  describe('formatForPrompt', () => {
-    it('should add External Source prefix for external origin', () => {
-      const { KnowledgeQuery: KQ } = require('../query');
-      const entry = makeEntry({ origin: 'external', title: 'GitHub Doc', content: 'Architecture' });
-      const result = KQ.formatForPrompt(entry);
-      expect(result).toContain('[External Source');
-      expect(result).toContain('GitHub Doc');
-      expect(result).toContain('Architecture');
-    });
-
-    it('should not add prefix for agent origin', () => {
-      const { KnowledgeQuery: KQ } = require('../query');
-      const entry = makeEntry({ origin: 'agent', title: 'Internal', content: 'Details' });
-      const result = KQ.formatForPrompt(entry);
-      expect(result).not.toContain('[External Source');
-      expect(result).toBe('Internal: Details');
     });
   });
 

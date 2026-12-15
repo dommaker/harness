@@ -81,14 +81,6 @@ const ENTRY_FALLBACK_SHAPE = /\|\|\s*process\.cwd\(\)/;
 
 /** 兜底形状之外的 CLI cwd 站点：逐个裁决过，理由与站点原文一起冻结 */
 const CLI_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: string }> = {
-  'src/cli/commands/command.ts': {
-    lines: ['const decision = await gate.evaluate({ projectPath: process.cwd(), command: cmd });'],
-    reason:
-      '统一门禁接口的 GateContext 要求项目根，而 CommandGate 只做命令串的正则判定、零文件读写；' +
-      '本命令定义表里没有 -p/--project-path（只有 --level/--list/--json），' +
-      '取真实 cwd 仅为满足上下文形状，不存在「给了 -p 却被 IO 绕回 cwd」的半失效路径。' +
-      '架构评审候选1 步骤 2：六个门禁的判定统一穿过 evaluate()。',
-  },
   'src/cli/commands/release.ts': {
     lines: ['const pkgPath = process.cwd();'],
     reason:
@@ -122,7 +114,8 @@ const DOWNSTREAM_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: strin
     ],
     reason:
       'check 两个 run 入口（checkPrecondition / runAllConstraints）各取一次根兜底，' +
-      'git 证据与运行级观察面都从该变量派生、不再内联取 cwd（ADR-0023 步骤 3）',
+      'git 证据与运行级观察面都从该变量派生、不再内联取 cwd（ADR-0023 步骤 3）；' +
+      '包根快捷函数的生效集缺省兜底已随 Phase 2 收口整体搬入 quick.ts',
   },
   'src/core/constraints/checkers/types.ts': {
     lines: ['const projectPath = context.projectPath || process.cwd();'],
@@ -141,12 +134,19 @@ const DOWNSTREAM_CWD_EXEMPTIONS: Record<string, { lines: string[]; reason: strin
       'resolveRunEnv 的根兜底：RunTarget 只给了路径或什么也没给时自造一枚一次性观察面' +
       '（配置访问器族与 ProjectConfigLoader 的入参归一点，ADR-0023 决策 2）',
   },
+  'src/core/constraints/quick.ts': {
+    lines: ['projectPath: context.projectPath || process.cwd(),'],
+    reason:
+      '包根快捷函数的根兜底（Phase 2 收口后原 checker.ts 第三处站点随函数整体搬入本文件）：' +
+      '库层公开 API 的可选根参数缺省值，与 createRun 同形；CLI 调用方显式传根',
+  },
+  'src/core/run-facts/run.ts': {
+    lines: ['const projectPath = options.projectPath || process.cwd();'],
+    reason: '库层运行入口的可选项目根缺省值；CLI 调用方显式传根',
+  },
   'src/bootstrap/bootstrap.ts': {
-    lines: [
-      'const resolvedPath = projectPath || process.cwd();',
-      'const resolvedPath = projectPath || process.cwd();',
-    ],
-    reason: 'bootstrapHarness 的可选 projectPath 兜底（组合根入口，2 处）',
+    lines: ['const resolvedPath = projectPath || process.cwd();'],
+    reason: 'bootstrap 两个公开入口共用的唯一 projectPath 兜底',
   },
 };
 
@@ -179,6 +179,12 @@ const RELATIVE_PATH_DEFAULT_EXEMPTIONS: Record<string, string> = {
     '给了 projectPath → path.resolve(projectPath, traceFile)，没给 → 保持 cwd 解析（跨仓消费者的兼容面）。' +
     '本行是「相对片段」的声明处，不是「按 cwd 打开」的执行处；锚定行为由 monitoring/__tests__/' +
     'trace-file-anchoring.test.ts 与 cli/commands/__tests__/project-path-anchoring.test.ts 站点 3 钉。',
+  'src/core/verification/evidence.ts':
+    'VerificationExecutionPath 类型与常量声明的是**受控执行路径标识**（passes-gate/studio-verify 等），' +
+    '不是文件系统路径；不涉及 cwd 解析。',
+  'src/test-setup/verification-evidence.ts':
+    '测试夹具辅助函数：fileName 默认值为证据文件相对名，真实落盘根由 projectRoot 参数显式传入；' +
+    '不存在 -p 半失效路径。',
 };
 
 describe('projectPath 传递约定（harness#95）', () => {

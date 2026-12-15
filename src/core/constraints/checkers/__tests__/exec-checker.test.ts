@@ -71,15 +71,16 @@ describe('exec evaluate', () => {
     expect(text).toContain(dir);
   });
 
-  it('超时 → 杀死进程并判违规（命令失控不拖死检查流程）', async () => {
+  it('超时 → 杀死进程并抛 CommandTimedOut 执行故障（命令失控不拖死检查流程，非对象违规）', async () => {
     const dir = createProjectFixture({ name: 'exec-timeout' });
     const check = execScript.create('app_x', {
       command: 'node -e "setInterval(() => {}, 1000)"',
       timeoutMs: 500,
     });
-    const outcome = await check.evaluate(makeEnv(dir));
-    expect(passed(outcome)).toBe(false);
-    expect(evidenceText(outcome)).toContain('超时');
+    const err = await Promise.resolve(check.evaluate(makeEnv(dir))).catch((e: unknown) => e);
+    expect(err).toMatchObject({ name: 'ConstraintCheckFaultError', reasonCode: 'CommandTimedOut' });
+    expect((err as Error).message).toContain('超时');
+    expect((err as { evidence?: string[] }).evidence?.join('\n')).toContain('超时');
   }, 15000);
 
   it('输出截断保护：超长 stdout/stderr 不整段进证据', async () => {
@@ -116,6 +117,12 @@ describe('exec evaluate × read-only 策略（D3 P0.5 Phase 1）', () => {
       stderr: string;
       truncated: boolean;
     }>;
+    runForExitCode: (command: string, cwd: string, timeoutMs?: number) => Promise<{
+      code: number;
+      tail: string;
+      timedOut: boolean;
+      spawnError?: string;
+    }>;
   }
   const withPolicy = (dir: string, policy: InlinePolicy): CheckEnv => {
     const env = makeEnv(dir) as CheckEnv & { commandPolicy: InlinePolicy };
@@ -126,29 +133,65 @@ describe('exec evaluate × read-only 策略（D3 P0.5 Phase 1）', () => {
     readOnly: true,
     skipReason: (command) => `--read-only：跳过命令执行（未执行）：${command}`,
     execute: execute ?? (async () => ({ code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false })),
+    runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
   });
 
-  it('read-only：注入执行缝零调用，结果为三态 skipped + 统一原因', async () => {
+  it('read-only：绕过 runner 直调 evaluate 也抛故障零执行；runner 路径归一为 not_run', async () => {
     const dir = createProjectFixture({ name: 'exec-ro-skip' });
     let executeCalls = 0;
-    const env = withPolicy(dir, roPolicy(async () => {
+    const policy = roPolicy(async () => {
       executeCalls++;
       return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false };
-    }));
-    const outcome = await execScript.create('app_x', { command: 'npm test' }).evaluate(env);
-    const normalized = normalizeCheckOutcome(outcome);
-    expect(normalized.skipped).toBe(true);
-    expect(normalized.skipReason).toContain('--read-only');
-    expect(normalized.skipReason).toContain('npm test');
+    });
+    const env = withPolicy(dir, policy);
+    const check = execScript.create('app_x', { command: 'npm test' });
+    expect(check.projectCommand).toBe('npm test');
+    await expect(check.evaluate(env)).rejects.toMatchObject({
+      name: 'ConstraintCheckFaultError',
+      message: expect.stringContaining('--read-only'),
+    });
+
+    const { ConstraintChecker } = await import('../../checker');
+    const result = await new ConstraintChecker(undefined, policy).check(
+      {
+        id: 'app_x',
+        source: 'app',
+        checker: 'exec',
+        params: { command: 'npm test' },
+        rule: 'r',
+        message: 'm',
+        severity: 'error',
+        enforcement: 'e',
+      },
+      { operation: 'manual', projectPath: dir }
+    );
+    expect(result.skipped).toBe(true);
+    expect(result.reasonCode).toBe('ReadOnlyPolicy');
+    expect(result.skipReason).toContain('--read-only');
+    expect(result.skipReason).toContain('npm test');
     expect(executeCalls).toBe(0);
   });
 
   it('read-only：执行缝零调用且零副作用（marker 文件不产生）', async () => {
     const dir = createProjectFixture({ name: 'exec-ro-marker' });
     const marker = path.join(dir, 'should-not-exist');
-    const env = withPolicy(dir, roPolicy());
-    const outcome = await execScript.create('app_x', { command: markerCommand(marker) }).evaluate(env);
-    expect(normalizeCheckOutcome(outcome).skipped).toBe(true);
+    const policy = roPolicy();
+    const { ConstraintChecker } = await import('../../checker');
+    const result = await new ConstraintChecker(undefined, policy).check(
+      {
+        id: 'app_x',
+        source: 'app',
+        checker: 'exec',
+        params: { command: markerCommand(marker) },
+        rule: 'r',
+        message: 'm',
+        severity: 'error',
+        enforcement: 'e',
+      },
+      { operation: 'manual', projectPath: dir }
+    );
+    expect(result.skipped).toBe(true);
+    expect(result.reasonCode).toBe('ReadOnlyPolicy');
     expect(fs.existsSync(marker)).toBe(false);
   });
 
@@ -162,6 +205,7 @@ describe('exec evaluate × read-only 策略（D3 P0.5 Phase 1）', () => {
         calls.push(command);
         return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', truncated: false };
       },
+      runForExitCode: async () => ({ code: 0, tail: '', timedOut: false }),
     });
     const outcome = await execScript.create('app_x', { command: 'npm test' }).evaluate(env);
     expect(normalizeCheckOutcome(outcome).satisfied).toBe(true);

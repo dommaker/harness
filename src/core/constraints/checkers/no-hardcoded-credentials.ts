@@ -2,8 +2,11 @@
  * no_hardcoded_credentials：硬编码凭证扫描（ADR-0001：shell 扫描逻辑接入真 checker；
  * harness#184：收窄正则版 + fail 证据行）
  *
- * 扫描 staged diff 的新增行（无 staged diff 时退化为变更文件内容），
+ * 取 staged diff 新增行与变更文件（含 untracked）内容的并集扫描，
  * 命中私钥指纹/口令赋值/URL 内嵌凭证即 fail，证据行带 文件:行号（harness#119）。
+ * staged diff 与变更清单均不可得时返回 unknown + EvidenceMissing（不假 pass）。
+ * 按正常输入处理的情形：显式空 diff、非空 changedFiles、或清单证据可用的空 changedFiles；
+ * diff 与清单可用性均未接线时的空 changedFiles 仍返回 unknown。
  *
  * 分工：本 checker 是 commit 时增量快速反馈；全历史专业扫描走 gitleaks
  * （`security secrets`，ADR-0031）。文档类文件（.md 等）不参与增量扫描——
@@ -17,7 +20,7 @@
  * 不是口令字面量；带引号的值不受此豁免影响（CODE_EXPRESSION 记明残余漏报与取舍）。
  */
 
-import { formatEvidence, type CheckDetail, type ConstraintCheck } from './types';
+import { formatEvidence, type CheckerOutcome, type ConstraintCheck } from './types';
 import type { ParsedDiffLine } from '../../../utils/diff-parse';
 import { projectSnapshotFor } from '../run-env';
 
@@ -135,51 +138,63 @@ function collectAddedLines(lines: ParsedDiffLine[]): AddedLine[] {
     .map(l => ({ file: l.file, lineNo: l.newLineNo, text: l.text }));
 }
 
-function failDetail(hits: Hit[]): CheckDetail {
+function failDetail(hits: Hit[]): CheckerOutcome {
+  const items = [...new Set(hits.map(h => `${h.file}:${h.line} — ${h.rule}`))];
   return {
-    pass: false,
+    kind: 'fail',
     evidence: formatEvidence(
       '发现疑似硬编码凭证（原文不外显；确认后吊销轮换，改走环境变量/加密配置）',
-      hits.map(h => `${h.file}:${h.line} — ${h.rule}`)
+      items
     ),
   };
 }
 
-export const noHardcodedCredentials: ConstraintCheck = {
+export const noHardcodedCredentials = {
   id: 'no_hardcoded_credentials',
   evaluate: async (env) => {
+    const snapshot = projectSnapshotFor(env);
+    const hits: Hit[] = [];
+    let diffAvailable = false;
+
     // 1) staged diff 新增行（按文件过滤：模板/文档豁免在 diff 路径同样生效）
-    let scanned = false;
     try {
-      const diff = await env.stagedDiff();
-      // diff 解析经 run 级快照：同 run 内多条解析类约束共享同一解析
-      const added = collectAddedLines(projectSnapshotFor(env).parseDiff(diff)).filter(a => scannableFile(a.file));
-      if (added.length > 0) {
-        scanned = true;
-        const hits: Hit[] = [];
+      if (env.evidenceAvailable('stagedDiff')) {
+        const diff = await env.stagedDiff();
+        diffAvailable = true;
+        // diff 解析经 run 级快照：同 run 内多条解析类约束共享同一解析
+        const added = collectAddedLines(snapshot.parseDiff(diff)).filter(a => scannableFile(a.file));
         for (const a of added) {
           const rule = classifyLine(a.text);
           if (rule) hits.push({ file: a.file, line: a.lineNo, rule });
         }
-        if (hits.length > 0) return failDetail(hits);
       }
     } catch {
-      // diff 不可用 → 退化为文件内容扫描
+      // diff 不可用 → 继续扫描变更文件内容，末尾按两路证据可用性统一判定
     }
 
-    // 2) 变更文件内容（diff 为空或不可用时）
-    if (!scanned) {
-      const files = (env.context.changedFiles || []).filter(scannableFile);
-      const hits: Hit[] = [];
-      for (const file of files) {
-        // 经 run 级快照读内容：同 run 内多条约束共享同一文件读取；读不出 = 跳过（口径同旧 try/catch）
-        const content = projectSnapshotFor(env).content(file);
-        if (content === undefined) continue; // 文件不可读（已删除/二进制）→ 跳过
-        hits.push(...scanText(content, file));
-      }
-      if (hits.length > 0) return failDetail(hits);
+    // 2) 变更文件内容（含 untracked）：与 diff 新增行取并集，不因 diff 有新增行而跳过
+    const changedFiles = env.context.changedFiles;
+    const files = (changedFiles ?? []).filter(scannableFile);
+    for (const file of files) {
+      // 经 run 级快照读内容：同 run 内多条约束共享同一文件读取；读不出 = 跳过（口径同旧 try/catch）
+      const content = snapshot.content(file);
+      if (content === undefined) continue; // 文件不可读（已删除/二进制）→ 跳过
+      hits.push(...scanText(content, file));
+    }
+    if (hits.length > 0) return failDetail(hits);
+
+    // 3) 两路证据均不可得（非 git / 未接线 / 取证抛错）→ 显式未评估，不假 pass
+    const filesAvailable =
+      changedFiles !== undefined &&
+      (changedFiles.length > 0 || diffAvailable || env.evidenceAvailable('stagedDiffNames'));
+    if (!diffAvailable && !filesAvailable) {
+      return {
+        kind: 'unknown',
+        reasonCode: 'EvidenceMissing',
+        message: 'staged diff 与变更文件清单均不可得（git 取证失败或未接线），本次未评估',
+      };
     }
 
-    return true;
+    return { kind: 'pass', evidence: [] };
   },
-};
+} satisfies ConstraintCheck;

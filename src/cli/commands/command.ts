@@ -11,7 +11,8 @@
  */
 
 import chalk from 'chalk';
-import { createCommandGate, DEFAULT_COMMAND_BLACKLIST } from '../../gates/command';
+import { CommandGate } from '../../gates/command';
+import { DEFAULT_COMMAND_BLACKLIST } from '../../gates/blacklist-rules';
 import type { CommandBlacklistRule } from '../../types/gate';
 import { log, logError, processIO, type CommandIO, type CommandResult } from '../command-contract';
 import { gateCommandResult } from '../gate-command';
@@ -67,10 +68,8 @@ export async function executeCommand(
     return { kind: 'usage-error', reason: '缺少要检查的命令参数' };
   }
 
-  const gate = createCommandGate();
-  // 命令门禁只判命令串、不读项目根；CommandGateContext 仍要求项目根——本命令无 -p 旗帜，取真实 cwd
-  const decision = await gate.evaluate({ projectPath: process.cwd(), command: cmd });
-  const result = decision.result;
+  const gate = new CommandGate();
+  const result = await gate.check(cmd);
 
   if (options.level) {
     // 等级取自本命令创建的这台实例：与默认分支同一来源，配置不再中途丢失（#135）
@@ -102,5 +101,5 @@ export async function executeCommand(
     log(io, result.passed ? `${chalk.green('✓')} ${result.message}` : `${chalk.red('✗')} ${result.message}`);
   }
 
-  return gateCommandResult('command', decision);
+  return gateCommandResult('command', result);
 }

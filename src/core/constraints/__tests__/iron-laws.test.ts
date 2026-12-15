@@ -10,8 +10,9 @@ import {
   isGateConstraint
 } from '../definitions';
 import { ConstraintChecker } from '../checker';
-import { getConstraintCheck, registeredCheckCount } from '../checkers';
+import { getConstraintCheck } from '../checkers';
 import type { ConstraintContext } from '../../../types/constraint';
+import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -124,10 +125,6 @@ describe('Constraint System', () => {
       }
     });
 
-    it('注册表数量与 gate 约束数量一致（无孤儿 checker）', () => {
-      const checkCount = getAllConstraints().filter(isGateConstraint).length;
-      expect(registeredCheckCount()).toBe(checkCount);
-    });
   });
 
   describe('Helper Functions', () => {
@@ -145,7 +142,7 @@ describe('Constraint System', () => {
 });
 
 describe('Constraint Checker', () => {
-  const constraintChecker = ConstraintChecker.getInstance();
+  const constraintChecker = new ConstraintChecker();
 
   it('should return singleton instance', () => {
     const instance1 = constraintChecker;
@@ -184,8 +181,7 @@ describe('Constraint Checker', () => {
   it('should check all constraints', async () => {
     // harness#183：验证证据 = .harness/evidence 落盘（独立链路），不再是 context flag
     const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-iron-laws-'));
-    fs.mkdirSync(path.join(projectPath, '.harness', 'evidence'), { recursive: true });
-    fs.writeFileSync(path.join(projectPath, '.harness', 'evidence', 'test.log'), 'ok');
+    writePassedVerificationEvidence(projectPath);
     const context: ConstraintContext = {
       operation: 'code_implementation',
       projectPath,

@@ -287,7 +287,7 @@ describe('SpecValidator', () => {
 
       const files: string[] = await (validator as any).getStagedFiles('/repo', runner);
 
-      expect(calls).toEqual([{ command: 'git diff --cached --name-only', cwd: '/repo' }]);
+      expect(calls).toEqual([{ command: 'git diff --cached --name-only --relative', cwd: '/repo' }]);
       expect(files).toEqual(['/repo/specs/test.yml', '/repo/ARCHITECTURE.md']);
     });
 

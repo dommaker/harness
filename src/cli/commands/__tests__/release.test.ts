@@ -17,9 +17,11 @@
  * 测试止于 dry-run 与「发布前闸门」，不覆盖真实 npm version/publish 路径——禁止真发版。
  */
 
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
 import * as path from 'path';
-import { captureIO, type CapturingIO } from '../../../cli/command-contract';
+
 import { execFileAsync } from '../../../utils/exec';
 import { release } from '../release';
 

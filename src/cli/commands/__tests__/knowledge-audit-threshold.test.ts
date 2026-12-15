@@ -8,6 +8,8 @@
  * 用真 KnowledgeAudit：要证的是阈值落进判定，而非参数传到（那是 mock 入参断言的假绿）。
  */
 
+import { captureIO, lastJsonOutput, type CapturingIO } from '../../../test-setup/capture-io';
+
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -23,7 +25,7 @@ jest.mock('chalk', () => ({
   cyan: jest.fn((s: string) => s),
 }));
 
-import { captureIO, lastJsonOutput, type CapturingIO } from '../../command-contract';
+
 import { FileKnowledgeStore } from '../../../knowledge/store';
 import type { KnowledgeEntry } from '../../../knowledge/types';
 import { knowledgeAudit } from '../knowledge/audit';

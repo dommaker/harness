@@ -3,7 +3,7 @@
  */
 
 import { contract, validateSchema } from '../contract';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { decide, fakeGate, throwingGate } from './gate-decision';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
@@ -21,7 +21,7 @@ jest.mock('fs', () => ({
 
 jest.mock('../../../gates/contract', () => ({
   ContractGate: jest.fn().mockImplementation(() => ({
-    evaluate: jest.fn(),
+    check: jest.fn(),
   })),
 }));
 

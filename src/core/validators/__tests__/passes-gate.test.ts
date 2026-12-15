@@ -1,8 +1,6 @@
 /**
- * Tests for passes-gate.ts
- *
- * Priority: test pure logic methods (check)
- * Skip methods that do real file I/O / exec (runTests, runTest, detectTestCommand, etc.)
+ * Tests for PassesGate construction and its public method surface.
+ * runTests behavior is covered by passes-gate-run-tests.test.ts and passes-gate-counts.test.ts.
  * 测试产物解析判定不在此面：见 test-output.test.ts（ADR-0012）
  */
 
@@ -21,50 +19,23 @@ describe('PassesGate', () => {
     });
   });
 
-  describe('check()', () => {
-    it('returns allowed=true when test passes and evidence is not required', () => {
-      const gate = new PassesGate({ requireEvidence: false });
-      const result = gate.check({ passed: true });
-      expect(result.allowed).toBe(true);
-      expect(result.violations).toBeUndefined();
-    });
-
-    it('returns violations when test does not pass', () => {
-      const gate = new PassesGate({ requireEvidence: false });
-      const result = gate.check({ passed: false });
-      expect(result.allowed).toBe(false);
-      expect(result.violations).toHaveLength(1);
-      expect(result.violations![0].id).toBe('no_self_approval');
-    });
-
-    it('returns violations when evidence is missing and requireEvidence is true', () => {
-      const gate = new PassesGate({ requireEvidence: true });
-      const result = gate.check({ passed: true, evidence: undefined });
-      expect(result.allowed).toBe(false);
-      expect(result.violations).toHaveLength(1);
-      expect(result.violations![0].id).toBe('no_completion_without_verification');
-    });
-
-    it('returns both violations when test fails and evidence is missing', () => {
-      const gate = new PassesGate({ requireEvidence: true });
-      const result = gate.check({ passed: false });
-      expect(result.allowed).toBe(false);
-      expect(result.violations).toHaveLength(2);
-      expect(result.violations![0].id).toBe('no_self_approval');
-      expect(result.violations![1].id).toBe('no_completion_without_verification');
-    });
-
-    it('returns allowed=true when test passes and evidence is provided', () => {
-      const gate = new PassesGate({ requireEvidence: true });
-      const result = gate.check({ passed: true, evidence: '/path/to/evidence.log' });
-      expect(result.allowed).toBe(true);
-    });
-
-    it('preserves the test result in output', () => {
+  describe('public surface', () => {
+    it('removes check() and earlier zero-consumer methods while retaining runTests()', () => {
       const gate = new PassesGate();
-      const testResult = { passed: true, command: 'npm test', coverage: 85 };
-      const result = gate.check(testResult);
-      expect(result.testResult).toEqual(testResult);
+
+      // @ts-expect-error check 已无生产消费者，随本轮公共面收缩删除
+      expect(gate.check).toBeUndefined();
+      // @ts-expect-error setPasses 已随 ADR-0022 删除
+      expect(gate.setPasses).toBeUndefined();
+      // @ts-expect-error getTestResult 已随 ADR-0022 删除
+      expect(gate.getTestResult).toBeUndefined();
+      // @ts-expect-error checkTestFileChanges 已随 ADR-0022 删除
+      expect(gate.checkTestFileChanges).toBeUndefined();
+      expect(PassesGate.prototype).not.toHaveProperty('check');
+      expect(PassesGate.prototype).not.toHaveProperty('setPasses');
+      expect(PassesGate.prototype).not.toHaveProperty('getTestResult');
+      expect(PassesGate.prototype).not.toHaveProperty('checkTestFileChanges');
+      expect(typeof gate.runTests).toBe('function');
     });
   });
 });

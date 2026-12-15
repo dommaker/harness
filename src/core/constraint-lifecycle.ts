@@ -240,6 +240,38 @@ function saveReactivateKnowledge(
   );
 }
 
+function writeConstraintEntry(
+  configPath: string,
+  id: string,
+  value: { enabled: false; retired?: unknown },
+  options: { createBackup?: boolean; now?: Date },
+  verify: () => boolean,
+): { verified: boolean; observation?: ConfigObservation } {
+  const beforeContent = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : null;
+  const backupPath = options.createBackup ? backupConfigFile(configPath, options.now) : null;
+  try {
+    setYamlEntry(configPath, 'config.yml', 'constraints', id, value);
+    if (!verify()) throw new Error(`constraint write verification failed: ${id}`);
+  } catch {
+    if (beforeContent !== null) fs.writeFileSync(configPath, beforeContent, 'utf-8');
+    else fs.rmSync(configPath, { force: true });
+    if (backupPath !== null) fs.rmSync(backupPath, { force: true });
+    return { verified: false };
+  }
+
+  return {
+    verified: true,
+    ...(options.createBackup ? {
+      observation: {
+        targetPath: configPath,
+        backupPath,
+        beforeHash: beforeContent === null ? null : hashConfigContent(beforeContent),
+        afterHash: hashConfigContent(fs.readFileSync(configPath, 'utf-8')),
+      },
+    } : {}),
+  };
+}
+
 /**
  * 执行单条约束退役（纯执行逻辑，无交互）
  *
@@ -279,56 +311,25 @@ export function retireConstraint(
   // 合法记录，把坏行数写进 RetireResult.stats 属形状变更不在本票；本函数按契约「纯执行无交互」
   // 不打印，告知由两条命令入口各自负责（runRetireInteractive 顶部 / constraintsRetire 的 --yes 分支）
   const usage = collectUsageByConstraint(readProjectTracesReport(projectRoot).traces).get(id);
-  const evaluated = usage ? usage.total - usage.skip : 0;
+  const evaluated = usage ? usage.pass + usage.fail + usage.unknown : 0;
   const stats = {
     total: usage?.total ?? 0,
     fail: usage?.fail ?? 0,
     failRate: usage && evaluated > 0 ? usage.fail / evaluated : 0,
   };
 
-  // 1. 落盘退役（config.yml enabled:false + retired 段，原文保留）。
-  // 写前留内存备份（验证失败回滚用）；createBackup 请求时同建磁盘备份（观察期回滚凭据）
   const configPath = path.join(projectRoot, '.harness', 'config.yml');
-  const beforeContent = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : null;
-  const backupPath = options.createBackup ? backupConfigFile(configPath, now) : null;
+  const write = writeConstraintEntry(
+    configPath,
+    id,
+    { enabled: false, retired: { at: iso, reason, stats } },
+    options,
+    () => verifyRetired(projectRoot, id),
+  );
+  if (!write.verified) return { id, status: 'verify_failed', isError, stats };
 
-  const retiredMeta = { at: iso, reason, stats };
-  // 写入 + 写后双验证同一失败恢复域（评审修复）：setYamlEntry 半写、YAML/生效集
-  // 读取抛异常与验证返回 false 同罪——恢复写前内容、清掉磁盘备份，返回显式 verify_failed。
-  // 知识沉淀刻意留在这个域之外：sink 的既有异常语义本票不改
-  try {
-    setYamlEntry(
-      configPath,
-      'config.yml',
-      'constraints',
-      id,
-      { enabled: false, retired: retiredMeta }
-    );
-
-    // 写后双验证（下游配置公共化，无知识 sink 的库路径同样执行）：生效集已缩小 +
-    // retired 墓碑在场
-    if (!verifyRetired(projectRoot, id)) {
-      throw new Error(`retire 写后验证失败：${id} 生效集未缩小或墓碑缺失`);
-    }
-  } catch {
-    if (beforeContent !== null) fs.writeFileSync(configPath, beforeContent, 'utf-8');
-    else fs.rmSync(configPath, { force: true });
-    if (backupPath !== null) fs.rmSync(backupPath, { force: true });
-    return { id, status: 'verify_failed', isError, stats };
-  }
-
-  // 3. 知识沉淀（注入 seam：缺省不写，见模块头）
   const knowledge = options.openKnowledgeStore
     ? saveRetireKnowledge(options.openKnowledgeStore(), id, target, reason, stats, iso)
-    : undefined;
-
-  const observation: ConfigObservation | undefined = options.createBackup
-    ? {
-        targetPath: configPath,
-        backupPath,
-        beforeHash: beforeContent === null ? null : hashConfigContent(beforeContent),
-        afterHash: hashConfigContent(fs.readFileSync(configPath, 'utf-8')),
-      }
     : undefined;
 
   return {
@@ -337,7 +338,7 @@ export function retireConstraint(
     isError,
     stats,
     ...(knowledge ? { knowledgeEntryId: knowledge.entryId, knowledgeBaseDir: knowledge.baseDir } : {}),
-    ...(observation ? { observation } : {}),
+    ...(write.observation ? { observation: write.observation } : {}),
   };
 }
 
@@ -472,33 +473,13 @@ export function disableConstraint(
     return { id, status: 'already_disabled' };
   }
 
-  // 1. 落盘裸禁用（config.yml enabled:false，无 retired 段；同文件其他条目不动）。
-  // 写前留内存备份（验证失败回滚用）；createBackup 请求时同建磁盘备份（观察期回滚凭据）
-  const configPath = path.join(projectRoot, '.harness', 'config.yml');
-  const backup = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : null;
-  const backupPath = options.createBackup ? backupConfigFile(configPath, options.now) : null;
-  // 写入 + 写后验证同一失败恢复域（评审修复）：setYamlEntry 半写、生效集读取抛异常
-  // 与验证判负同罪——恢复备份并清掉磁盘备份；与下游 applier 同一纪律
-  try {
-    setYamlEntry(configPath, 'config.yml', 'constraints', id, { enabled: false });
-    if (getEffectiveConstraints(projectRoot).some(c => c.id === id)) {
-      throw new Error('constraint still present in effective set after disable');
-    }
-  } catch {
-    if (backup !== null) fs.writeFileSync(configPath, backup, 'utf-8');
-    else fs.rmSync(configPath, { force: true });
-    if (backupPath !== null) fs.rmSync(backupPath, { force: true });
-    return { id, status: 'verify_failed' };
-  }
-
-  const observation: ConfigObservation | undefined = options.createBackup
-    ? {
-        targetPath: configPath,
-        backupPath,
-        beforeHash: backup === null ? null : hashConfigContent(backup),
-        afterHash: hashConfigContent(fs.readFileSync(configPath, 'utf-8')),
-      }
-    : undefined;
-
-  return { id, status: 'disabled', ...(observation ? { observation } : {}) };
+  const write = writeConstraintEntry(
+    path.join(projectRoot, '.harness', 'config.yml'),
+    id,
+    { enabled: false },
+    options,
+    () => !getEffectiveConstraints(projectRoot).some(c => c.id === id),
+  );
+  if (!write.verified) return { id, status: 'verify_failed' };
+  return { id, status: 'disabled', ...(write.observation ? { observation: write.observation } : {}) };
 }

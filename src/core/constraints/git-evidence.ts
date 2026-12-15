@@ -35,9 +35,9 @@ export type GitCommandRunner = (command: string, cwd: string) => string;
 export interface GitEvidence {
   /** 取证基准目录（git 命令的 cwd） */
   readonly projectPath: string;
-  /** staged 全量 diff（`git diff --cached`） */
+  /** staged 全量 diff（`git diff --cached --relative`，文件路径相对 projectPath） */
   stagedDiff(): string;
-  /** 变更文件名列表，\n 分隔（staged → `git diff --cached --name-only`） */
+  /** 变更文件名列表，\n 分隔且相对 projectPath（staged → `git diff --cached --name-only --relative`） */
   changedFileNames(staged: boolean): string;
   /** HEAD 中存在的目录集合；命令失败 → null */
   headDirs(): Set<string> | null;
@@ -51,6 +51,18 @@ export interface GitEvidence {
   stagedDiffAvailable(): boolean;
   /** 变更文件名列表是否取证成功（语义同 stagedDiffAvailable） */
   changedFileNamesAvailable(staged: boolean): boolean;
+  /**
+   * 未跟踪文件名列表，\n 分隔（`git ls-files --others --exclude-standard`）
+   *
+   * 口径：untracked 且非 ignored 的源文件；显式排除 `.harness/` 内部产物
+   * （证据、trace、运行态），免得取证命令枚举 harness 自己的落盘输出。
+   * 全工作区哈希不在本 seam 内（2026-12-12 架构评估 §4.2/§5.4：摘要会自我失效）。
+   */
+  untrackedFileNames(): string;
+  /** 全量未跟踪清单（含 `.harness/` 内部产物），仅调用方确有需要时消费 */
+  untrackedFileNamesIncludingHarness(): string;
+  /** 未跟踪清单是否取证成功（语义同 stagedDiffAvailable；含全量变体） */
+  untrackedFileNamesAvailable(): boolean;
 }
 
 /** 大 diff 不 ENOBUFS 的缓冲上限（1MB） */
@@ -67,10 +79,16 @@ export const realGitCommandRunner: GitCommandRunner = (command, cwd) =>
     execSync(command, { cwd, stdio: 'pipe', encoding: 'utf-8', maxBuffer: GIT_MAX_BUFFER })
   ).trim();
 
-const STAGED_DIFF = 'git diff --cached';
-const STAGED_DIFF_NAMES = 'git diff --cached --name-only';
-const UNSTAGED_DIFF_NAMES = 'git diff --name-only';
+// diff 系必须带 --relative：git diff 缺省输出仓根相对路径（且含子目录外改动），
+// 而 ls-files / ls-tree 输出 projectPath（cwd）相对路径；projectPath 为仓内子目录时
+// 混用会把路径拼错（path.join(projectPath, 'src/a.ts')）。统一锚定到取证基准目录。
+const STAGED_DIFF = 'git diff --cached --relative';
+const STAGED_DIFF_NAMES = 'git diff --cached --name-only --relative';
+const UNSTAGED_DIFF_NAMES = 'git diff --name-only --relative';
 const HEAD_TREE = 'git ls-tree -r --name-only HEAD';
+// pathspec `:!` = 排除魔法；`.harness/` 内部产物不进默认清单（见接口注释）
+const UNTRACKED_NAMES = "git ls-files --others --exclude-standard -- . ':!.harness'";
+const UNTRACKED_NAMES_ALL = 'git ls-files --others --exclude-standard';
 
 /**
  * 从 `git ls-tree -r --name-only HEAD` 输出提取 HEAD 中存在的所有目录
@@ -129,6 +147,9 @@ export function createGitEvidence(
     stagedDiffAvailable: () => once(STAGED_DIFF).ok,
     changedFileNamesAvailable: (staged: boolean) =>
       once(staged ? STAGED_DIFF_NAMES : UNSTAGED_DIFF_NAMES).ok,
+    untrackedFileNames: () => once(UNTRACKED_NAMES).stdout,
+    untrackedFileNamesIncludingHarness: () => once(UNTRACKED_NAMES_ALL).stdout,
+    untrackedFileNamesAvailable: () => once(UNTRACKED_NAMES).ok,
   };
 }
 

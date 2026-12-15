@@ -3,7 +3,7 @@
  */
 
 import { acceptance, listAcceptanceCriteria } from '../acceptance';
-import { captureIO, type CapturingIO } from '../../command-contract';
+import { captureIO, type CapturingIO } from '../../../test-setup/capture-io';
 import { decide, fakeGate, throwingGate } from './gate-decision';
 import * as fs from 'fs/promises';
 import { SpecAcceptanceGate } from '../../../gates/acceptance';
@@ -15,7 +15,7 @@ jest.mock('fs/promises', () => ({
 
 jest.mock('../../../gates/acceptance', () => ({
   SpecAcceptanceGate: jest.fn().mockImplementation(() => ({
-    evaluate: jest.fn(),
+    check: jest.fn(),
   })),
 }));
 
@@ -96,7 +96,7 @@ describe('acceptance command', () => {
 
       await acceptance({}, io);
 
-      expect(gate.evaluate).toHaveBeenCalledWith(
+      expect(gate.check).toHaveBeenCalledWith(
         expect.objectContaining({ projectPath: process.cwd() }),
       );
     });
@@ -107,7 +107,7 @@ describe('acceptance command', () => {
 
       await acceptance({ taskId: 'TASK-001' }, io);
 
-      expect(gate.evaluate).toHaveBeenCalledWith(
+      expect(gate.check).toHaveBeenCalledWith(
         expect.objectContaining({ taskId: 'TASK-001' }),
       );
     });

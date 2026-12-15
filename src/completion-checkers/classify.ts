@@ -7,7 +7,10 @@
  */
 
 import type { CommitInput, CompletionCheckersConfig } from './types';
-import { DEFAULT_NONCODE_GLOBS, DEFAULT_TEST_GLOBS, matchAnyGlob } from './glob-match';
+import { globToRegExp } from '../utils/glob-match';
+
+const DEFAULT_TEST_GLOBS = ['**/*.test.ts', '**/*.spec.ts', '**/__tests__/**'];
+const DEFAULT_NONCODE_GLOBS = ['**/*.md', '**/*.mdx', '**/*.txt', 'docs/**'];
 
 /** 单 commit 文件分类结果 */
 export interface CommitFileClassification {
@@ -37,9 +40,9 @@ export function classifyCommitFiles(
   let hasTests = false;
   let hasCode = false;
   for (const file of commit.files) {
-    if (matchAnyGlob(file, testGlobs)) {
+    if (testGlobs.some(glob => globToRegExp(glob).test(file))) {
       hasTests = true;
-    } else if (!matchAnyGlob(file, noncodeGlobs)) {
+    } else if (!noncodeGlobs.some(glob => globToRegExp(glob).test(file))) {
       hasCode = true;
     }
   }

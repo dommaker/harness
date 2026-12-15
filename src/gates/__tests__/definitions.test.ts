@@ -6,7 +6,7 @@
  * - 定义无实现 / 实现无定义 / 重复 id → 测试红（原加载期抛错的两个方向）
  * - 每个 GateDefinition 的 CLI 实现引用（module+export）可解析
  *   （与 cli/commands/__tests__/registry.test.ts 对 COMMAND_DEFINITIONS 的断言同法）
- * - 实现满足统一 Gate 接口形状（id/evaluate）
+ * - 实现都有 id 与真实检查入口
  */
 
 import { GATE_DEFINITIONS } from '../definitions';
@@ -16,9 +16,7 @@ import { ContractGate } from '../contract';
 import { PerformanceGate } from '../performance';
 import { ReviewGate } from '../review';
 import { SecurityGate } from '../security';
-import type { Gate } from '../types';
-
-const IMPLEMENTATIONS: Gate[] = [
+const IMPLEMENTATIONS: Array<{ id: string; check?: unknown; scan?: unknown }> = [
   new SpecAcceptanceGate(),
   new CommandGate(),
   new ContractGate(),
@@ -44,11 +42,11 @@ describe('GATE_DEFINITIONS 定义↔实现闭环', () => {
     }
   });
 
-  it('实现满足统一 Gate 接口形状（id 非空 / evaluate 函数）', () => {
+  it('实现具有非空 id 与真实检查入口', () => {
     for (const gate of IMPLEMENTATIONS) {
       expect(typeof gate.id).toBe('string');
       expect(gate.id.length).toBeGreaterThan(0);
-      expect(typeof gate.evaluate).toBe('function');
+      expect(typeof (gate.check ?? gate.scan)).toBe('function');
     }
   });
 

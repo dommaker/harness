@@ -32,7 +32,7 @@
 import { existsSync } from 'fs';
 import * as path from 'path';
 import chalk from 'chalk';
-import { verifyReleaseArtifacts } from '../../release';
+import { verifyReleaseArtifacts } from '../../release/integrity';
 import { readPackageJson } from '../../utils/package-json';
 import { errorMessage } from '../../utils/error';
 import { execFileAsync } from '../../utils/exec';

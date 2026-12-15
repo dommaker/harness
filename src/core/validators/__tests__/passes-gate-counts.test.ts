@@ -40,13 +40,55 @@ describe('PassesGate.runTests 的失败计数', () => {
 
     expect(result.passed).toBe(false);
     expect(result.failedTests).toBeNull();
-    expect(result.totalTests).toBe(0);
+    expect(result.totalTests).toBeNull();
   });
 
-  it('判过且无失败字样 → failedTests 为 0（null 只留给「判负且读不到」）', async () => {
+  it('判过且无汇总行 → passedTests/totalTests 为 null（不编造成 1/1），failedTests 为 0', async () => {
     const result = await gate(`sh -c 'echo all good; exit 0'`).runTests(workDir);
 
     expect(result.passed).toBe(true);
+    expect(result.passedTests).toBeNull();
     expect(result.failedTests).toBe(0);
+    expect(result.totalTests).toBeNull();
+  });
+
+  it('判负且只读到部分计数（仅有 passed 行）→ totalTests 为 null，不把部分计数当总数', async () => {
+    const result = await gate(`sh -c 'echo "Tests: 3 passed"; exit 1'`).runTests(workDir);
+
+    expect(result.passed).toBe(false);
+    expect(result.passedTests).toBe(3);
+    expect(result.failedTests).toBeNull();
+    expect(result.totalTests).toBeNull();
+  });
+
+  it('未检测到测试命令 → passedTests/failedTests/totalTests 均为 null，不显示编造的 0/0', async () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'passes-gate-no-command-'));
+    try {
+      const result = await new PassesGate().runTests(emptyDir);
+
+      expect(result.passed).toBe(false);
+      expect(result.message).toBe('未检测到测试命令');
+      expect(result.passedTests).toBeNull();
+      expect(result.failedTests).toBeNull();
+      expect(result.totalTests).toBeNull();
+    } finally {
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    }
+  });
+
+  it('坏 package.json 导致探测抛错 → catch 分支 passedTests/failedTests/totalTests 均为 null', async () => {
+    const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'passes-gate-bad-pkg-'));
+    try {
+      fs.writeFileSync(path.join(badDir, 'package.json'), 'NOT VALID JSON{{{');
+      const result = await new PassesGate().runTests(badDir);
+
+      expect(result.passed).toBe(false);
+      expect(result.message).toBeTruthy();
+      expect(result.passedTests).toBeNull();
+      expect(result.failedTests).toBeNull();
+      expect(result.totalTests).toBeNull();
+    } finally {
+      fs.rmSync(badDir, { recursive: true, force: true });
+    }
   });
 });

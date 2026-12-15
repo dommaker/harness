@@ -10,14 +10,8 @@ import { Writable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  captureIO,
-  lastJsonOutput,
-  log,
-  logError,
-  processIO,
-  type CommandIO,
-  type CommandResult,
-} from '../command-contract';
+  log, logError, processIO, type CommandIO, type CommandResult,
+} from '../command-contract';import { captureIO, lastJsonOutput } from '../../test-setup/capture-io';
 
 /** 同步收集写入 chunk 的最小可写流（console.Console 与 CommandIO 共用同一 sink） */
 class Sink extends Writable {
@@ -172,17 +166,18 @@ describe('CommandIO 正本归属（Phase 4 倒挂修正）', () => {
 });
 
 describe('CommandResult 判别联合', () => {
-  it('四种 kind 均可构造，fail/usage-error 必带 reason（类型层护栏）', () => {
+  it('五种 kind 均可构造，fail/usage-error/incomplete 必带 reason（类型层护栏）', () => {
     const results: CommandResult[] = [
       { kind: 'ok' },
       { kind: 'skip', reason: '约定未采纳' },
       { kind: 'skip' },
+      { kind: 'incomplete', reason: '--read-only: 1 constraints not evaluated' },
       { kind: 'fail', reason: 'gate:branch 非 master' },
       { kind: 'usage-error', reason: '缺少 planPath' },
     ];
     const kinds = results.map(r => r.kind);
-    expect(kinds).toEqual(['ok', 'skip', 'skip', 'fail', 'usage-error']);
+    expect(kinds).toEqual(['ok', 'skip', 'skip', 'incomplete', 'fail', 'usage-error']);
     expect(results.filter(r => r.kind !== 'ok').map(r => ('reason' in r ? r.reason : undefined)))
-      .toEqual(['约定未采纳', undefined, 'gate:branch 非 master', '缺少 planPath']);
+      .toEqual(['约定未采纳', undefined, '--read-only: 1 constraints not evaluated', 'gate:branch 非 master', '缺少 planPath']);
   });
 });

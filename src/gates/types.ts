@@ -1,22 +1,16 @@
 /**
  * 门禁层私有类型 + GateResult 构造器
  *
- * 跨层消费的公共类型（GateResult / GateDecision / GateDecisionStatus /
+ * 跨层消费的公共类型（GateResult /
  * BlacklistLevel / CommandBlacklistRule / PerformanceThresholds）正本在
  * `src/types/gate.ts`，此处 re-export 只是本层内部的便捷入口。
  */
 
-import type {
-  GateDecision,
-  GateResult,
-  PerformanceThresholds,
-} from '../types/gate';
+import type { GateResult, PerformanceThresholds } from '../types/gate';
 import type { RunEnv } from '../core/constraints/run-env';
 import { errorMessage } from '../utils/error';
 
 export type {
-  GateDecision,
-  GateDecisionStatus,
   GateResult,
   BlacklistLevel,
   CommandBlacklistRule,
@@ -83,24 +77,6 @@ export function fromError(
 }
 
 /**
- * 统一门禁接口（G1）
- *
- * 统一的是决策协议（id / evaluate → 三态决策），
- * 各门禁执行细节（gh pr view / 正则黑名单 / OpenAPI diff / benchmark…）私有。
- *
- * 注意：各实现 evaluate 收窄使用专属输入类型（`ReviewGateContext` 等），
- * 而当前没有经本接口多态调 evaluate 的生产消费者。TS 方法参数双变意味着
- * 若未来新增这种调用，基础 `GateContext` 不会替你校验专属必填字段
- * （如 `CommandGateContext.command`）——届时须先收紧接口形状/调用契约。
- */
-export interface Gate {
-  /** 门禁 id（与 gates/definitions.ts 定义一致，注册表闭环校验） */
-  readonly id: string;
-  /** 决策协议：返回三态 GateDecision */
-  evaluate(ctx: GateContext): Promise<GateDecision> | GateDecision;
-}
-
-/**
  * 门禁上下文：只带全部门禁真正共享的运行信息（在哪跑 / 跑什么 / 本 run 观察面）
  *
  * P1.4 收窄：各门禁专属输入字段（prNumber / securityScanCommand /
@@ -151,13 +127,6 @@ export interface ContractGateContext extends GateContext {
 }
 
 /**
- * 命令门禁输入：待检命令（必填——evaluate 的判定对象就是它）
- */
-export interface CommandGateContext extends GateContext {
-  command: string;
-}
-
-/**
  * 审查门禁配置
  */
 export interface ReviewGateConfig {
@@ -205,8 +174,6 @@ export interface SpecAcceptanceGateConfig {
   e2eTestCommand?: string;
   /** E2E 测试超时时间（毫秒） */
   e2eTestTimeout?: number;
-  /** 项目路径 */
-  projectPath?: string;
 }
 
 /**
@@ -220,8 +187,8 @@ export interface AcceptanceGateContext extends GateContext {
 /**
  * 命令门禁配置
  *
- * `strict`（从不被判定读取）与 `customBlacklist`（零生产注入者，运行时扩展点是
- * `CommandGate.addRule()`）两个配置位已删除，裁决见 ADR-0024（#135）。
+ * `strict`（从不被判定读取）与 `customBlacklist`（零生产注入者）已删除，
+ * 裁决见 ADR-0024（#135）。
  */
 export interface CommandGateConfig {
   /** 忽略的类别 */

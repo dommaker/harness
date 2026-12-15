@@ -3,7 +3,7 @@
  *
  * 旧实现把 src_scan 缓存在 ConstraintChecker 实例的 CheckCache 上（TTL 1s +
  * runAllConstraints 起始手工 invalidate），run 边界靠「复杂 TTL + 手工清缓存」
- * 掩盖，单条 check() 路径（checkConstraint 便捷函数 / getInstance 单例）无任何
+ * 掩盖，单条 check() 路径（checkConstraint 便捷函数直建实例）无任何
  * 清理点，同进程内相邻两次调用会读到上一份 run 的陈旧扫描。
  *
  * 新契约：缓存挂在本 run 的 RunEnv 观察面上（一次 run 一份、跑完即弃），

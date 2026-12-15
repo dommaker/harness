@@ -23,10 +23,14 @@ const distCommands = path.join(repoRoot, 'dist', 'cli', 'commands');
 const hasDist = fs.existsSync(distCommands);
 
 describe('exitCodeFor：kind → 退出码唯一映射', () => {
-  it('ok / skip → 0（现状对外码面只有 0/1，skip 不新增码值）', () => {
+  it('ok / skip → 0（正常 no-op skip 保持现状，不全局收紧）', () => {
     expect(exitCodeFor({ kind: 'ok' })).toBe(0);
     expect(exitCodeFor({ kind: 'skip' })).toBe(0);
     expect(exitCodeFor({ kind: 'skip', reason: '没有定义检查点' })).toBe(0);
+  });
+
+  it('incomplete → 2（CI 中必需验证未完成；专用码与 fail 区分：1=查实违规，2=没查成）', () => {
+    expect(exitCodeFor({ kind: 'incomplete', reason: '--read-only: 1 constraints not evaluated' })).toBe(2);
   });
 
   it('fail / usage-error → 1', () => {
@@ -118,5 +122,59 @@ smoke('端到端：真实命令经 bin 映射后的对外退出码', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // 2026-12-12 评估 §5.6：只有「CI 中必需验证未完成」收紧为非零——read-only 未执行
+  // 本地保持退出 0，CI 下升级 incomplete → 2（与 fail=1 区分：没查成 ≠ 查实违规）
+  describe('read-only 未执行的 skip/incomplete 分界（check 命令端到端）', () => {
+    const APP_YML = [
+      'constraints:',
+      '  - id: app_marker',
+      '    rule: 写标记文件',
+      '    checker: exec',
+      '    params:',
+      '      command: "node -e 1"',
+      '    severity: error',
+      '',
+    ].join('\n');
+
+    const fixture = (): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-incomplete-bin-'));
+      fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.harness', 'constraints.yml'), APP_YML);
+      return dir;
+    };
+
+    it('本地（无 CI 变量）：read-only 有未评估约束 → 退出 0（no-op skip 不收紧）', () => {
+      const dir = fixture();
+      try {
+        const r = spawnSync(process.execPath, [distBin, 'check', '--read-only', '--project-path', dir], {
+          cwd: repoRoot,
+          encoding: 'utf-8',
+          timeout: 60000,
+          env: { ...process.env, CI: '' },
+        });
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('不产出「已检查」结论');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('CI 中：read-only 有未评估约束 → 退出 2（incomplete，必需验证未完成）', () => {
+      const dir = fixture();
+      try {
+        const r = spawnSync(process.execPath, [distBin, 'check', '--read-only', '--project-path', dir], {
+          cwd: repoRoot,
+          encoding: 'utf-8',
+          timeout: 60000,
+          env: { ...process.env, CI: 'true' },
+        });
+        expect(r.status).toBe(2);
+        expect(r.stdout).toContain('必需验证未完成');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });

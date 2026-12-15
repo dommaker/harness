@@ -13,7 +13,7 @@
 Agent 能力强但不可靠。它会跳过测试、声称完成、反复循环、调用危险工具。传统做法是写更长的 Prompt——但 Prompt 只是建议，Agent 可以忽略。
 
 Harness 提供两层核心价值：
-1. **运行时约束** — Agent 行动前的代码级检查，不是 Prompt 级建议。check 层约束带真实 checker（diff 扫描、存在性探测、门控校验），fail 即阻断或告警。对未采用对应约定的项目（如无 CAPABILITIES.md），检查诚实报告 `skip`——不阻断、不计入通过率，绝不拿恒过桩凑数
+1. **运行时约束** — Agent 行动前的代码级检查，不是 Prompt 级建议。check 层约束带真实 checker（diff 扫描、存在性探测、门控校验），fail 即阻断或告警。对未采用对应约定的项目（如无 CAPABILITIES.md），检查诚实报告 `skip`——不阻断、不计入通过率，绝不拿恒过桩凑数。skip 带机器可读原因码（ADR-0044）：`ConventionAbsent`（约定未采用）与「没查成」（证据缺失/变更清单未接线/同刻未知，`unknown`）分开——required 项「没查成」永不产出「已通过」结论
 2. **知识沉淀** — 当模型内化了某条规则，人确认后用 `harness constraints retire` 将其退役：规则原文 + 退役原因 + 历史拦截统计一并写入 KnowledgeStore。模型内化了什么，有据可查
 
 ---
@@ -29,7 +29,7 @@ npx @dommaker/harness check
 **作为库使用**：
 
 ```typescript
-import { checkConstraints, getAllConstraints } from '@dommaker/harness';
+import { checkConstraints, collectConstraintFacts, getAllConstraints } from '@dommaker/harness';
 
 // Agent 启动前检查
 await checkConstraints({
@@ -37,6 +37,17 @@ await checkConstraints({
   taskDescription: '重构用户认证模块',
   projectPath: '/path/to/project',
 });
+
+// 报告/HTTP/MCP 消费方读取结构化事实；缺省 source='library'
+const report = await collectConstraintFacts({
+  operation: 'code_implementation',
+  taskDescription: '重构用户认证模块',
+  projectPath: '/path/to/project',
+  changedFiles: [],
+});
+// report.items[] 携带五轴事实与非空人读 message；核心不返回 allowed/canProceed。
+// evaluationComplete=true 仅表示本次 trigger/preset/disabled 声明范围内所选 required 项均已判定
+//（空选择合法），不代表业务最低检查集、不能单独授权完成；evaluationComplete=false 时不得放行。
 
 // 获取约束元数据
 const meta = await import('child_process').then(cp =>
@@ -56,7 +67,7 @@ const meta = await import('child_process').then(cp =>
 
 - channel='gate'（缺省，ADR-0035）的约束每条必须带真实 checker（注册表闭环，引用未注册 checker 构建报错；ADR-0041 Phase 4：`Constraint.kind` 单值字段出清）；`capability_sync`/`docs_freshness`/`context_doc_sync` 为存在性探测——项目未采用对应约定文件时 skip（不阻断、不计 pass/fail）。
 - ADR-0029：三层命名（Iron Laws / Guidelines / Prompts）废弃，纯文本提示层（prompt 类约束 + promptInjection 注入 + HARNESS_CONSTRAINTS 注入段与漂移校验）整体关停，文本规则由消费方手写治理段承接；项目自定义纯文本约束（custom-constraints / scenes）随之一并退役。
-- 生效集由 `getEffectiveConstraints(projectRoot)` 统一计算：内置 → preset 裁剪 → config.yml 禁用。`harness check` 与外部消费者全部走它。
+- 生效集由 `getEffectiveConstraints(projectRoot)` 统一计算：内置 → preset 裁剪 → config.yml 禁用。`harness check` 与包根快捷函数（`checkConstraints`/`collectConstraints`/`collectConstraintFacts`）走同一 merged config 链路和 `createRun` 装配。
 
 约束定义按 severity 分组维护在数据文件中（`src/core/constraints/definitions/{errors,warnings}.ts`），检查逻辑在 `checkers/` 目录按规则独立实现。完整约束列表见 [CAPABILITIES.md](CAPABILITIES.md)。
 
@@ -116,6 +127,8 @@ harness release        # npm 发布流水线（tsc → dist 验证 → version �
 
 完整参数见各命令 `--help`，能力清单见 [CAPABILITIES.md](CAPABILITIES.md)。
 
+`harness check` 的通过输出只陈述本次 trigger/preset/disabled 声明范围内所选检查满足；0 条已评估 error 项时明确显示 0 条，不产出业务完成结论（退出码语义不变）。`harness passes-gate` 只承诺 `judgeTestRun` 的退出码为主 + 文本交叉否决判定，不推断测试数量；输出无汇总行时计数显示「未知」而非编造的 1/1。
+
 ---
 
 ## 配置
@@ -134,23 +147,26 @@ preset: standard  # strict | standard | relaxed（relaxed 仅启用 2 条核心�
 | 模块 | 说明 |
 |------|------|
 | 约束引擎 | severity/channel 显式约束 + 生效集合并（`getEffectiveConstraints`）+ checker 分发 |
+| 运行事实 | check/report 共用 `createRun` 装配；trace 与检查报告使用 execution/finding/severity + ReasonCode，核心不返回业务放行结论；`evaluationComplete` 只覆盖本次声明范围内所选 required 项（空选择合法），不代表业务最低检查集，false 时不得放行，true 也不能单独授权完成 |
+| 验证证据 | `runAndRecord` 记录本次命令真实执行的退出观察（成功 JSON / 失败诊断分离），仅作一致性/审计证据——不证明测试充分性、需求正确性或环境可复现；`no_completion_without_verification` 的 mtime 新鲜度仍只是本地启发式 |
 | 知识引擎 | 约束退役 → KnowledgeStore 沉淀（规则原文 + 原因 + 历史统计），可检索、可追溯 |
 | 门禁系统 | 6 种门禁：验收/性能/安全/契约/审查/命令（另有测试门控命令 passes-gate） |
 | 检查点验证 | 项目在 checkpoints.yml 自声明的通用检查项（13 种 check type），由 `harness validate` 执行；与门禁的分工见 ADR-0036 |
 | 运行环境引导 | `bootstrapHarness` / `bootstrapHarnessSync`：一次调用装配约束检查器 + trace 记录器 + 会话管理器（原「Hook 管线」面双仓零消费者，已随 ADR-0027 整体删除） |
-| 上下文/监控 | 会话管理 + Trace 收集/分析 |
+| 上下文/监控 | 会话管理 + Trace 收集/分析（trace v2 五轴落盘 + 治理统计基线，ADR-0046：not_applicable/unknown/not_run/failed 分开统计，退休反证——unknown/failed 永不进退役候选） |
 
 ### 代码结构
 
 ```
 src/
 ├── core/constraints/       # 约束定义（definitions/{errors,warnings}）+ checkers/ + 使用统计
+├── core/run-facts/         # 一次运行的装配、约束/检查点执行与事实映射
 ├── core/effective-constraints.ts  # 生效集唯一来源（内置→preset→config）
 ├── core/validators/        # 检查点校验器（check-handlers/）
 ├── cli/                    # CLI 命令实现（sync-docs/ 模块族等）
 ├── knowledge/              # 知识引擎（存储/检索/衰减/诊断）
 ├── gates/                  # 各类门禁实现
-└── monitoring/             # Trace 收集/分析与上下文追踪
+└── monitoring/             # Trace 收集/分析 + 治理事件（trace v2、写延迟统计、基线面）
 ```
 
 各目录的 `CONTEXT.md` 是权威模块文档。变更历史见 [CHANGELOG.md](CHANGELOG.md)。

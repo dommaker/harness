@@ -27,7 +27,7 @@ jest.mock('chalk', () => ({
   cyan: jest.fn((s: string) => s),
 }));
 
-import { captureIO, lastJsonOutput } from '../../command-contract';
+import { captureIO, lastJsonOutput } from '../../../test-setup/capture-io';
 import { COMMAND_DEFINITIONS } from '../definitions';
 import { GATE_DEFINITIONS } from '../../../gates/definitions';
 import { knowledgeSearchCommand } from '../knowledge/search';

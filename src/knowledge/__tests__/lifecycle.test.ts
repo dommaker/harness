@@ -298,7 +298,8 @@ describe('KnowledgeLifecycle', () => {
       const stringifySpy = jest.spyOn(JSON, 'stringify');
       try {
         lifecycle.recordReferences(['DEC-001', 'DEC-002', 'DEC-003'], 'alice');
-        expect(stringifySpy).toHaveBeenCalledTimes(1);
+        // 只数 index 重写（缩进 2 的三参 stringify；锁文件与 journal 是单参，ADR-0043 新增）
+        expect(stringifySpy.mock.calls.filter(args => args[2] === 2)).toHaveLength(1);
       } finally {
         stringifySpy.mockRestore();
       }
@@ -351,7 +352,8 @@ describe('KnowledgeLifecycle', () => {
       const stringifySpy = jest.spyOn(JSON, 'stringify');
       try {
         lifecycle.recordReferences(['DEC-001'], 'alice', true);
-        expect(stringifySpy).toHaveBeenCalledTimes(1); // 真有一次落盘，非空跑
+        // 只数 index 重写（缩进 2 的三参 stringify；锁文件与 journal 是单参，ADR-0043 新增）
+        expect(stringifySpy.mock.calls.filter(args => args[2] === 2)).toHaveLength(1); // 真有一次落盘，非空跑
       } finally {
         stringifySpy.mockRestore();
       }
@@ -491,7 +493,8 @@ describe('KnowledgeLifecycle', () => {
       const stringifySpy = jest.spyOn(JSON, 'stringify');
       try {
         recordRefs(['DEC-001'], 'alice', true, new Map([['DEC-001', store.get('DEC-001')!]]));
-        expect(stringifySpy).toHaveBeenCalledTimes(1); // 真有一次落盘（补记），非空跑
+        // 只数 index 重写（缩进 2 的三参 stringify；锁文件与 journal 是单参，ADR-0043 新增）
+        expect(stringifySpy.mock.calls.filter(args => args[2] === 2)).toHaveLength(1); // 真有一次落盘（补记），非空跑
       } finally {
         stringifySpy.mockRestore();
       }
@@ -634,7 +637,8 @@ describe('KnowledgeLifecycle', () => {
         const changes = lifecycle.runDecayCycle();
         // 正对照：3 条真衰减，否则「1 次重写」是空跑出来的
         expect(changes.map(c => c.entryId)).toEqual(['DEC-001', 'DEC-002', 'DEC-003']);
-        expect(stringifySpy).toHaveBeenCalledTimes(1);
+        // 只数 index 重写（缩进 2 的三参 stringify；锁文件与 journal 是单参，ADR-0043 新增）
+        expect(stringifySpy.mock.calls.filter(args => args[2] === 2)).toHaveLength(1);
       } finally {
         stringifySpy.mockRestore();
       }

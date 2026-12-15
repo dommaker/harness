@@ -70,7 +70,7 @@ export function decidePreToolUse(rawStdin: string): PreToolUseDecision {
   return attempt(
     () => {
       const gate = new CommandGate();
-      // 与 isAllowed 同一谓词（match）：allowed = 无 block 级命中
+      // allowed = 无 block 级命中
       const hits = gate.match(command);
       return { allowed: !hits.some((r) => r.level === 'block'), command, hits, toolName };
     },

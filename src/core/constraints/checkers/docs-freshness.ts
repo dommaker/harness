@@ -16,7 +16,7 @@ import { collectPopulationFiles } from '../capabilities-reconcile';
 import { CAPABILITIES_FILE_REL } from '../run-env';
 import type { DocFreshnessCheck } from '../../../types/project-config';
 import type { ConstraintCheck, CheckEnv } from './types';
-import { formatEvidence } from './types';
+import { ConstraintCheckFaultError, formatEvidence } from './types';
 
 /**
  * 内置默认文档新鲜度检查配置
@@ -56,7 +56,8 @@ function findDeadCapabilityEntries(env: CheckEnv): string[] {
  *
  * 判定信号（任一命中即视为采用了文档新鲜度约定）：
  * - 配置了 governance.doc_freshness.checks
- * - 配置了 governance.context_files 且约定有效（enabled + 非空 required_dirs）
+ * - 配置了 governance.context_files 且 enabled（含 enabled-empty：约定已立是
+ *   采用信号，目标为空在评估段按配置故障 ConfigInvalid 上报，不在此吞成未采用）
  * - 项目根存在 CAPABILITIES.md
  * - 项目根存在 CHANGELOG.md / CHANGELOG
  *
@@ -74,10 +75,11 @@ function hasFreshnessTargets(env: CheckEnv): boolean {
     return true;
   }
 
-  return resolveContextFiles(env).state === 'enabled';
+  const contextFiles = resolveContextFiles(env);
+  return contextFiles.state === 'enabled' || contextFiles.state === 'enabled-empty';
 }
 
-export const docsFreshness: ConstraintCheck = {
+export const docsFreshness = {
   id: 'docs_freshness',
   async evaluate(env) {
     const projectPath = env.projectPath;
@@ -85,8 +87,9 @@ export const docsFreshness: ConstraintCheck = {
     // ADR-0001 存在性探测：项目无任何 freshness 配置/目标 → skip（不计 pass/fail，原因进结果面）
     if (!hasFreshnessTargets(env)) {
       return {
-        skip: true,
-        reason: '项目未采用文档新鲜度约定（无 CAPABILITIES.md / CHANGELOG / freshness 配置）',
+        kind: 'not_applicable',
+        message: '项目未采用文档新鲜度约定（无 CAPABILITIES.md / CHANGELOG / freshness 配置）',
+        reasonCode: 'ConventionAbsent',
       };
     }
 
@@ -104,7 +107,7 @@ export const docsFreshness: ConstraintCheck = {
         // CI 4 连红时的临时办法），CLI 结构化输出与 trace 两头都拿不到，
         // error 级拦截时用户只看到一句通用提示，basename 碰撞下无从定位
         return {
-          pass: false,
+          kind: 'fail',
           evidence: formatEvidence('CAPABILITIES.md 登记的条目不存在', deadEntries),
         };
       }
@@ -113,18 +116,24 @@ export const docsFreshness: ConstraintCheck = {
       degraded.push(`文件表幽灵检查异常，本次未核对: ${reasonOf(err)}（不代表登记条目均在场）`);
     }
 
+    // context_files 三态统一口径（工单 84 / Phase 2）：约定已立但无目标（enabled 但
+    // required_dirs 缺失/空）→ 抛带码配置故障（ConfigInvalid）——约定已启用
+    // 是使用者意图的显式表达，目标为空是配置坏，不是「约定未采用」；runner 归一为
+    // execution='failed'（executionSuccessful=false），进集成健康修复面，
+    // 永不进 ConventionAbsent 的 not_applicable 桶。置于 Step 1 之后、Step 2 fail-open
+    // try/catch 之外：既保留幽灵优先，又不被降级提示吞掉。
+    const contextFiles = resolveContextFiles(env);
+    if (contextFiles.state === 'enabled-empty') {
+      throw new ConstraintCheckFaultError(
+        'ConfigInvalid',
+        'context_files 约定已启用但 required_dirs 为空（配置故障）'
+      );
+    }
+    const requiredDirs = contextFiles.state === 'enabled' ? contextFiles.dirs : undefined;
+
     // Step 2: 能力清单格式 + CLAUDE.md + CHANGELOG — 通过 FreshnessRunner
     try {
       const freshnessConfig = getGovernanceConfig(env)?.doc_freshness;
-
-      // context_files 三态统一口径（工单 84）：约定已立但无目标（enabled 但
-      // required_dirs 缺失/空）→ skip，与 context_doc_sync 同构；不再静默放行
-      const contextFiles = resolveContextFiles(env);
-      if (contextFiles.state === 'enabled-empty') {
-        return { skip: true, reason: 'context_files 约定已启用但 required_dirs 为空' };
-      }
-      const requiredDirs = contextFiles.state === 'enabled' ? contextFiles.dirs : undefined;
-
       const runner = new FreshnessRunner();
       let results: FreshnessCheckResult[];
 
@@ -140,7 +149,7 @@ export const docsFreshness: ConstraintCheck = {
       const failed = results.filter(r => !r.pass);
       if (failed.length > 0) {
         return {
-          pass: false,
+          kind: 'fail',
           evidence: formatEvidence(
             '文档新鲜度检查未通过',
             failed.map(r => `${r.label}: ${r.message ?? '未通过'}`)
@@ -152,6 +161,6 @@ export const docsFreshness: ConstraintCheck = {
       degraded.push(`FreshnessRunner 检查异常，按 fail-open 放行: ${reasonOf(err)}（本次结果不代表文档新鲜度已验证）`);
     }
 
-    return degraded.length > 0 ? { pass: true, evidence: degraded } : true;
+    return { kind: 'pass', evidence: degraded };
   },
-};
+} satisfies ConstraintCheck;

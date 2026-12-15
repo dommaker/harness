@@ -70,28 +70,16 @@ export interface ConstraintsRetireOptions {
   yes?: boolean;
 }
 
-/**
- * CLI 侧 wired 包装的 options：core 执行 options + 知识沉淀写口的输出 IO
- * （io 只被写口接线消费，不是 core 的签名——core RetireExecuteOptions 无此字段）
- */
-export interface RetireCliOptions extends RetireExecuteOptions {
-  /** 知识沉淀写口的输出 IO（缺省 processIO） */
-  io?: CommandIO;
-}
+export type RetireCliOptions = RetireExecuteOptions;
 
-/**
- * CLI 侧 wired 包装共形（retire/reactivate 两枚原同形两份）：剥出 io、把知识沉淀
- * 写口接进 core 执行 options（openKnowledgeStore 同一解析点：KNOWLEDGE_BASE_DIR /
- * 用户 home 缺省目录，harness#177）。库消费方请直接用包根导出的执行函数，按需注入
- * openKnowledgeStore。
- */
-export function wireKnowledgeSink<T extends { io?: CommandIO; openKnowledgeStore?: () => LifecycleKnowledgeSink }>(
+/** CLI 负责接上知识沉淀写口；库调用方可直接注入 openKnowledgeStore。 */
+export function wireKnowledgeSink<T extends { openKnowledgeStore?: () => LifecycleKnowledgeSink }>(
   options: T
-): Omit<T, 'io' | 'openKnowledgeStore'> & { openKnowledgeStore: () => LifecycleKnowledgeSink } {
-  const { io, openKnowledgeStore: injected, ...coreOptions } = options;
+): Omit<T, 'openKnowledgeStore'> & { openKnowledgeStore: () => LifecycleKnowledgeSink } {
+  const { openKnowledgeStore: injected, ...coreOptions } = options;
   return {
     ...coreOptions,
-    openKnowledgeStore: injected ?? (() => openKnowledgeStore({}, io ?? processIO)),
+    openKnowledgeStore: injected ?? (() => openKnowledgeStore({})),
   };
 }
 
@@ -260,7 +248,7 @@ export async function runRetireInteractive(
 
     console.log();
     for (const p of plan) {
-      const result = retireConstraint(projectRoot, p.id, { reason: p.reason, io: out });
+      const result = retireConstraint(projectRoot, p.id, { reason: p.reason });
       printRetireResult(result, out, projectRoot);
     }
   } finally {
@@ -301,7 +289,7 @@ export async function constraintsRetire(
       logError(io, chalk.yellow(`⚠️  trace 文件有 ${skippedLines} 行损坏已跳过，落盘的退役统计只基于其余合法记录`));
     }
 
-    const result = retireConstraint(projectRoot, id, { reason: options.reason, io });
+    const result = retireConstraint(projectRoot, id, { reason: options.reason });
     if (result.status === 'retired' && result.isError) {
       log(io, chalk.yellow(`⚠️  ${id} 是一条 error 级约束，已通过 --yes 直达退役（交互模式会要求二次确认）`));
     }

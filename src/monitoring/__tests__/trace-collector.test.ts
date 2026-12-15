@@ -171,36 +171,4 @@ describe('TraceCollector', () => {
     });
   });
 
-  describe('getStats', () => {
-    it('应该返回统计信息', () => {
-      collector.record({
-        constraintId: 'test1',
-        severity: 'error',
-        timestamp: 1000,
-        result: 'pass',
-      });
-      collector.record({
-        constraintId: 'test2',
-        severity: 'error',
-        timestamp: 2000,
-        result: 'fail',
-      });
-
-      const stats = collector.getStats();
-
-      expect(stats.fileExists).toBe(true);
-      expect(stats.totalLines).toBe(2);
-    });
-
-    it('空文件应该返回正确信息', () => {
-      const emptyCollector = new TraceCollector({
-        traceFile: path.join(tempDir, 'empty.log'),
-      });
-
-      const stats = emptyCollector.getStats();
-
-      expect(stats.fileExists).toBe(false);
-      expect(stats.totalLines).toBe(0);
-    });
-  });
 });

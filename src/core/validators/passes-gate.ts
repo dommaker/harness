@@ -90,10 +90,12 @@ export class PassesGate {
    */
   async runTests(workDir: string): Promise<{
     passed: boolean;
-    passedTests: number;
-    /** 失败用例数；`null` = 命令判负但输出里读不到失败计数（进程被杀 / 输出无汇总行 / buffer 溢出等），不编造成 1 */
+    /** 通过用例数；`null` = 未执行或输出里读不到通过计数（无汇总行），不编造成 1 或 0 */
+    passedTests: number | null;
+    /** 失败用例数；`null` = 未执行或命令判负但输出里读不到失败计数（进程被杀 / 输出无汇总行 / buffer 溢出等），不编造成 1 或 0 */
     failedTests: number | null;
-    totalTests: number;
+    /** 总用例数；`null` = 未执行或通过或失败计数任一未知，不拿 0 或部分计数冒充总数 */
+    totalTests: number | null;
     duration: number;
     failures?: { name: string; message: string }[];
     message?: string;
@@ -106,9 +108,9 @@ export class PassesGate {
       if (!testCommand) {
         return {
           passed: false,
-          passedTests: 0,
-          failedTests: 0,
-          totalTests: 0,
+          passedTests: null,
+          failedTests: null,
+          totalTests: null,
           duration: Date.now() - startTime,
           message: '未检测到测试命令',
         };
@@ -121,17 +123,17 @@ export class PassesGate {
       const passedMatch = output.match(/(\d+) passed/i);
       const failedMatch = output.match(/(\d+) failed/i);
       
-      const passedTests = passedMatch?.[1] ? parseInt(passedMatch[1], 10) : (result.passed ? 1 : 0);
-      // 判负但输出里读不到失败计数 → 如实给 null。旧写法在这里写死 1，于是「命令没跑成」
-      // （进程被杀 / 输出溢出 / 无汇总行）在屏幕上长成「1 个用例失败」，把人往查测试上引
-      // （2026-09-30 实发：一次非零退出被显示成 201/202 失败 1，实际没有任何用例红）。
+      // 无汇总行时计数如实给 null，不推断测试数量（退出 0 只代表命令退出观察，
+      // 不代表跑过 N 个用例）；judgeTestRun 的退出码为主 + 文本交叉否决契约不动。
+      const passedTests = passedMatch?.[1] ? parseInt(passedMatch[1], 10) : null;
       const failedTests = failedMatch?.[1] ? parseInt(failedMatch[1], 10) : (result.passed ? 0 : null);
+      const totalTests = passedTests !== null && failedTests !== null ? passedTests + failedTests : null;
 
       return {
         passed: result.passed,
         passedTests,
         failedTests,
-        totalTests: passedTests + (failedTests ?? 0),
+        totalTests,
         duration,
         failures: result.failures?.map(f => ({ name: f, message: f })),
         message: result.passed ? '测试通过' : '测试失败',
@@ -139,9 +141,9 @@ export class PassesGate {
     } catch (error) {
       return {
         passed: false,
-        passedTests: 0,
+        passedTests: null,
         failedTests: null,
-        totalTests: 0,
+        totalTests: null,
         duration: Date.now() - startTime,
         message: errorMessage(error),
       };

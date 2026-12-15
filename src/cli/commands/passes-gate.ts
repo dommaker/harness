@@ -68,14 +68,15 @@ export async function runPassesGate(
 
   try {
     const result = await passesGate.runTests(projectPath);
+    const formatCount = (n: number | null): string => (n === null ? '未知' : String(n));
 
     log(io);
     log(io, chalk.gray('测试结果:'));
-    log(io, chalk.gray(`  通过: ${result.passedTests}/${result.totalTests}`));
+    log(io, chalk.gray(`  通过: ${formatCount(result.passedTests)}/${formatCount(result.totalTests)}`));
     log(io, chalk.gray(
       result.failedTests === null
         ? '  失败: 未取到计数（命令判负，但输出里没有失败计数行：进程被杀 / 无汇总 / 输出溢出这类，不代表「有几个用例红」）'
-        : `  失败: ${result.failedTests}/${result.totalTests}`
+        : `  失败: ${formatCount(result.failedTests)}/${formatCount(result.totalTests)}`
     ));
     log(io, chalk.gray(`  耗时: ${result.duration}ms`));
 
@@ -102,7 +103,7 @@ export async function runPassesGate(
         kind: 'fail',
         reason: result.failedTests === null
           ? `passes-gate denied: 未取到失败计数（命令判负且输出无汇总行）${result.message ? `｜${result.message}` : ''}`
-          : `passes-gate denied: ${result.failedTests}/${result.totalTests} 个测试失败`,
+          : `passes-gate denied: ${result.failedTests}/${formatCount(result.totalTests)} 个测试失败`,
       };
     }
     return { kind: 'ok' };

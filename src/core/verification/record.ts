@@ -5,6 +5,10 @@
  * 退出码来自执行观察（resolve/reject + code 字段窄化），绝不接受调用方以普通
  * 字段自报 exitCode=0——「调用方说跑过了」不构成证据。
  *
+ * 用途边界：passed=true 只是本次命令的退出观察（含文本交叉否决），不证明测试充分性、
+ * 需求正确性或环境可复现；记录只作一致性/审计证据，不能单独授权业务完成。
+ * 消费方 checker 的证据新鲜度判定仍只是本地 mtime 启发式，不绑定 commit/tree。
+ *
  * 判定仍收口在 validators/test-output.ts 的 judgeTestRun（ADR-0014：退出码为主
  * + 文本交叉否决），本模块只做执行 + 记录，不另写判定 if。
  *
@@ -67,7 +71,7 @@ export interface RunAndRecordOptions {
 
 /** runAndRecord 出参：执行观察 + 落盘结果 */
 export interface RunAndRecordResult {
-  /** judgeTestRun 判定结论 */
+  /** judgeTestRun 判定结论（仅本次命令退出观察，不证明测试充分性，不单独授权业务完成） */
   passed: boolean;
   /** 执行器观察到的退出码（spawn 失败等非数形状归 1） */
   exitCode: number;
@@ -91,6 +95,10 @@ function fileTimestamp(d: Date): string {
   return d.toISOString().replace(/[:.]/g, '-');
 }
 
+/**
+ * 真实执行命令并记录本次退出观察：判过写 test-*.json，判负只写 failed/ 诊断。
+ * 成功仅作一致性/审计证据，不证明测试充分/需求正确/环境可复现。
+ */
 export async function runAndRecord(options: RunAndRecordOptions): Promise<RunAndRecordResult> {
   const startedOn = new Date();
   const maxBuffer = options.maxBuffer ?? 10 * 1024 * 1024;

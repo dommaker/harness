@@ -45,7 +45,9 @@ const report = await collectConstraintFacts({
   projectPath: '/path/to/project',
   changedFiles: [],
 });
-// report.items[] 携带五轴事实与非空人读 message；evaluationComplete=false 时不得放行，核心不返回 allowed/canProceed。
+// report.items[] 携带五轴事实与非空人读 message；核心不返回 allowed/canProceed。
+// evaluationComplete=true 仅表示本次 trigger/preset/disabled 声明范围内所选 required 项均已判定
+//（空选择合法），不代表业务最低检查集、不能单独授权完成；evaluationComplete=false 时不得放行。
 
 // 获取约束元数据
 const meta = await import('child_process').then(cp =>
@@ -125,6 +127,8 @@ harness release        # npm 发布流水线（tsc → dist 验证 → version �
 
 完整参数见各命令 `--help`，能力清单见 [CAPABILITIES.md](CAPABILITIES.md)。
 
+`harness check` 的通过输出只陈述本次 trigger/preset/disabled 声明范围内所选检查满足；0 条已评估 error 项时明确显示 0 条，不产出业务完成结论（退出码语义不变）。`harness passes-gate` 只承诺 `judgeTestRun` 的退出码为主 + 文本交叉否决判定，不推断测试数量；输出无汇总行时计数显示「未知」而非编造的 1/1。
+
 ---
 
 ## 配置
@@ -143,7 +147,8 @@ preset: standard  # strict | standard | relaxed（relaxed 仅启用 2 条核心�
 | 模块 | 说明 |
 |------|------|
 | 约束引擎 | severity/channel 显式约束 + 生效集合并（`getEffectiveConstraints`）+ checker 分发 |
-| 运行事实 | check/report 共用 `createRun` 装配；trace 与检查报告使用 execution/finding/severity + ReasonCode，核心不返回业务放行结论 |
+| 运行事实 | check/report 共用 `createRun` 装配；trace 与检查报告使用 execution/finding/severity + ReasonCode，核心不返回业务放行结论；`evaluationComplete` 只覆盖本次声明范围内所选 required 项（空选择合法），不代表业务最低检查集，false 时不得放行，true 也不能单独授权完成 |
+| 验证证据 | `runAndRecord` 记录本次命令真实执行的退出观察（成功 JSON / 失败诊断分离），仅作一致性/审计证据——不证明测试充分性、需求正确性或环境可复现；`no_completion_without_verification` 的 mtime 新鲜度仍只是本地启发式 |
 | 知识引擎 | 约束退役 → KnowledgeStore 沉淀（规则原文 + 原因 + 历史统计），可检索、可追溯 |
 | 门禁系统 | 6 种门禁：验收/性能/安全/契约/审查/命令（另有测试门控命令 passes-gate） |
 | 检查点验证 | 项目在 checkpoints.yml 自声明的通用检查项（13 种 check type），由 `harness validate` 执行；与门禁的分工见 ADR-0036 |

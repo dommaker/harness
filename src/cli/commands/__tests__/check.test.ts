@@ -199,8 +199,24 @@ describe('check command（真 git fixture）', () => {
       );
 
       // ADR-0032 起凭证扫描为 error 级：code_implementation 下 error 评 2 条，warning 无命中不输出
-      expect(io.outText()).toContain('✅ error 级约束: 全部通过 (2 条)');
-      expect(io.outText()).toContain('✅ 约束检查通过');
+      expect(io.outText()).toContain('✅ error 级约束: 声明范围内所选检查满足 (2 条)');
+      expect(io.outText()).toContain('✅ 本次声明范围内所选检查满足');
+      expect(io.outText()).not.toContain('约束检查通过');
+      expect(result).toEqual({ kind: 'ok' });
+    });
+
+    it('空选择（trigger 未命中任何 error 约束）→ 明示已评估 0 条，不产出业务完成结论，kind 仍为 ok', async () => {
+      const dir = gitRepo();
+
+      const result = await check(
+        { preset: 'standard', staged: true, projectPath: dir, trigger: 'design_request' },
+        io
+      );
+
+      const out = io.outText();
+      expect(out).toContain('error 级约束: 已评估 0 条');
+      expect(out).toContain('不产出业务完成结论');
+      expect(out).not.toContain('✅ 约束检查通过');
       expect(result).toEqual({ kind: 'ok' });
     });
 
@@ -276,7 +292,7 @@ describe('check command（真 git fixture）', () => {
 
       expect(io.outText()).toContain('⚠️  warning 级约束警告: 1 条');
       expect(io.outText()).toContain('- governance_presence');
-      expect(io.outText()).toContain('✅ 约束检查通过');
+      expect(io.outText()).toContain('✅ 本次声明范围内所选检查满足');
       expect(result).toEqual({ kind: 'ok' });
     });
 
@@ -373,7 +389,8 @@ describe('check command（真 git fixture）', () => {
       expect(out).toContain('💡 提示: 1 条（不判违规，供参考）');
       expect(out).toContain('- capability_sync:');
       expect(out).toContain('src/nested/deep.ts');
-      expect(out).toContain('✅ 约束检查通过');
+      expect(out).toContain('error 级约束: 已评估 0 条');
+      expect(out).toContain('不产出业务完成结论');
       expect(result).toEqual({ kind: 'ok' });
     });
 

@@ -210,8 +210,12 @@ export async function check(
     // 末尾按优先级（违规 > 未评估 > 故障，沿旧早退序）统一映射 kind
     let failReason: string | undefined;
 
-    if (errorViolations.length === 0 && evaluatedErrors.length > 0 && unevaluatedRequired.length === 0 && faultResults.length === 0) {
-      log(io, chalk.green(`✅ error 级约束: 全部通过 (${evaluatedErrors.length} 条)`));
+    if (errorViolations.length === 0 && unevaluatedRequired.length === 0 && faultResults.length === 0) {
+      if (evaluatedErrors.length > 0) {
+        log(io, chalk.green(`✅ error 级约束: 声明范围内所选检查满足 (${evaluatedErrors.length} 条)`));
+      } else {
+        log(io, chalk.gray('⏭️ error 级约束: 已评估 0 条（本次声明范围内无已评估 error 项）'));
+      }
     } else if (errorViolations.length > 0) {
       log(io, chalk.red(`❌ error 级约束违规: ${errorViolations.length} 条`));
       errorViolations.forEach(e => {
@@ -320,7 +324,11 @@ export async function check(
     }
 
     log(io);
-    log(io, chalk.green('✅ 约束检查通过'));
+    if (evaluatedErrors.length > 0) {
+      log(io, chalk.green('✅ 本次声明范围内所选检查满足（仅指本次 trigger/preset/disabled 选中项，不构成业务完成结论）'));
+    } else {
+      log(io, chalk.gray('本次声明范围内无已评估 error 项（0 条），不产出业务完成结论'));
+    }
 
     // 智能提示
     const hint = await getSmartHint(projectPath, stateIO);

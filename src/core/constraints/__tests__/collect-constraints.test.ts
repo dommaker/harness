@@ -14,6 +14,7 @@ import { writePassedVerificationEvidence } from '../../../test-setup/verificatio
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 
 // 缺省 no-op trace 记录器：本套件不验 trace 面（trace 面由 trace-injection 套件钉住）
 const checker = new ConstraintChecker();
@@ -31,6 +32,7 @@ let CLEAN: ConstraintContext;
 beforeAll(() => {
   violatingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-collect-violating-'));
   cleanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-collect-clean-'));
+  execFileSync('git', ['init', '-q'], { cwd: cleanDir, stdio: 'pipe' });
   writePassedVerificationEvidence(cleanDir);
 
   VIOLATING = {
@@ -119,6 +121,7 @@ describe('包根公共出口 collectConstraints（harness#194，不抛出口上�
     // （无证据），走 merged 生效集则该约束不存在 → 通过
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-collect-merged-'));
     try {
+      execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'pipe' });
       fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
       fs.writeFileSync(
         path.join(dir, '.harness', 'config.yml'),

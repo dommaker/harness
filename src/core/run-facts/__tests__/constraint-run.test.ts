@@ -22,9 +22,10 @@ import { createProjectFixture } from '../../../test-setup/project-fixture';
 import { writePassedVerificationEvidence } from '../../../test-setup/verification-evidence';
 import { ConstraintViolationError } from '../../../types/constraint';
 
-/** 有验证证据、changedFiles 显式 []（真无变更）的项目：error 域全 pass */
+/** 有验证证据、changedFiles 显式 []（真无变更）的 git 项目：error 域全 pass */
 function evidenceProject(name: string): string {
   const root = createProjectFixture({ name });
+  execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'pipe' });
   writePassedVerificationEvidence(root);
   return root;
 }

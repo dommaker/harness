@@ -29,7 +29,8 @@
  * - 工具/配置故障（execution='failed'）与对象违规（finding='fail'）分开：
  *   executionSuccessful=false 只表达前者，不表达后者，也不表达证据不足；
  * - required 项 execution='failed'/'not_run' 或 finding='unknown' 时
- *   evaluationComplete=false（永不自动放行）；已知 fail 不影响 evaluationComplete。
+ *   evaluationComplete=false（永不自动放行）；已知 fail 不影响 evaluationComplete；
+ *   evaluationComplete=true 仅限本次声明范围内所选 required 项均已判定，不代表业务最低检查集。
  */
 
 /**
@@ -196,8 +197,10 @@ export type CheckFact =
  *
  * - executionSuccessful：工具/配置是否无故障——对象 fail、finding=unknown、
  *   策略 not_run 都不改变此值；仅 execution='failed' 置 false。
- * - evaluationComplete：required 项是否存在 failed/unknown/not_run——false 时
- *   任何消费方不得产生放行结论；已知 fail（查实的违规）不影响此值。
+ * - evaluationComplete：只表示本次 trigger/preset/disabled 声明范围内所选 required 项
+ *   是否存在 failed/unknown/not_run。空选择合法（可为 true）；已知 fail（查实的违规）
+ *   不影响此值。它不代表业务最低检查集已跑齐，不能单独授权业务完成；
+ *   false 时任何消费方不得产生放行结论。
  * - items：trigger 未命中的规则不生成 item，也不进任何 evaluated 统计。
  */
 export interface RunFactReport {
@@ -210,7 +213,10 @@ export interface RunFactReport {
   policyHash: string;
   /** 工具/配置是否无故障（任一 execution='failed' 即 false） */
   executionSuccessful: boolean;
-  /** required 项是否全部完成可判定的评估（failed/unknown/not_run 即 false） */
+  /**
+   * 本次声明范围内所选 required 项是否全部完成可判定评估（failed/unknown/not_run 即 false）；
+   * 空选择合法为 true，不代表业务最低检查集，不能单独授权完成；false 时不得放行
+   */
   evaluationComplete: boolean;
   /** 检查事实清单（trigger 未命中无 item） */
   items: CheckFact[];
@@ -218,7 +224,7 @@ export interface RunFactReport {
 
 /**
  * 汇总事实清单为 run 级结论（唯一口径：executionSuccessful / evaluationComplete 的
- * 计算不收在消费方各自实现里）
+ * 计算不收在消费方各自实现里）。只对传入的已选项汇总，不推断或补全业务最低检查集。
  */
 export function summarizeRunFacts(items: CheckFact[]): {
   executionSuccessful: boolean;

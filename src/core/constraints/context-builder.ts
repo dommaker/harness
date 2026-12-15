@@ -37,8 +37,9 @@ const CODE_FILE_REGEX = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c
 /**
  * 检测触发条件
  *
- * ADR-0001：变更包含代码文件时，在主推断之外附加 code_implementation
- * （返回数组 [主推断, 'code_implementation']；主推断逻辑保持不变）。
+ * ADR-0001：变更包含代码文件时，在主推断之外附加 code_implementation；
+ * 变更含测试文件时同样附加 test_creation（Set 稳定去重，主推断逻辑保持不变，
+ * 混合源码+测试变更仍保留 module_modification / module_creation 主操作）。
  *
  * 新目录判定所需的 HEAD 目录集经 git 证据 adapter 取（#87）：
  * 调用方注入即与 checker 层同一份证据，缺省走真 git adapter。
@@ -81,7 +82,10 @@ export function detectTrigger(
   else if (hasModuleChange) primary = 'module_modification';
   else primary = 'file_modification';
 
-  return hasCodeChange ? [primary, 'code_implementation'] : primary;
+  const extras = new Set<ConstraintTrigger>();
+  if (hasCodeChange) extras.add('code_implementation');
+  if (hasTestChange && primary !== 'test_creation') extras.add('test_creation');
+  return extras.size > 0 ? [primary, ...extras] : primary;
 }
 
 /**
@@ -91,6 +95,11 @@ export function detectTrigger(
  * checkConstraints，即可让 context-builder 与 checker 层共用同一证据来源。
  * options.runEnv（ADR-0023）：运行级观察面。注入即本函数内的源根探测
  * 与其余消费方共用同一份读取，缺省自造一份（只服务本次调用）。
+ *
+ * staged scope：staged=true 时清单只收 staged tracked（git diff --cached --name-only）
+ * + untracked，其他 tracked 文件的 unstaged-only 修改不进清单；但清单内 staged 文件的
+ * 内容扫描读工作区当前内容，其未暂存的新增改动仍会被内容扫描读到。
+ * staged=false 时清单收 unstaged tracked（git diff --name-only）+ untracked。
  */
 export function buildConstraintContext(options: {
   projectPath?: string;

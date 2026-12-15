@@ -106,12 +106,13 @@ describe('check 命令 skip 输出', () => {
     await check({ preset: 'default', staged: false }, io);
 
     // 通过条数只计实际评估的 1 条
-    expect(io.outText()).toContain('error 级约束: 全部通过 (1 条)');
+    expect(io.outText()).toContain('error 级约束: 声明范围内所选检查满足 (1 条)');
     // skipped 单独列示，原因随行（降级跳过与约定未采用在结果面可区分）
     expect(io.outText()).toContain('跳过评估: 1 条');
     expect(io.outText()).toContain('- law_skip：staged diff 不可得');
-    // skip 不影响整体通过
-    expect(io.outText()).toContain('约束检查通过');
+    // skip 不影响整体通过，结论只称声明范围内所选检查满足
+    expect(io.outText()).toContain('本次声明范围内所选检查满足');
+    expect(io.outText()).not.toContain('约束检查通过');
   });
 
   it('warning 级通过计数排除 skipped', async () => {
@@ -185,7 +186,9 @@ describe('check 命令 skip 输出', () => {
     const result = await check({ preset: 'default', staged: false }, io);
 
     expect(io.outText()).toContain('跳过评估: 1 条');
-    expect(io.outText()).toContain('✅ 约束检查通过');
+    expect(io.outText()).toContain('error 级约束: 已评估 0 条');
+    expect(io.outText()).toContain('不产出业务完成结论');
+    expect(io.outText()).not.toContain('✅ 约束检查通过');
     expect(result).toEqual({ kind: 'ok' });
   });
 });

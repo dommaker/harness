@@ -141,6 +141,8 @@ describe('一次 check 的文件读取计数闸（ADR-0023 决策 5 ①）', () 
         ['.harness/logs/traces.log', 1],
         ['.harness/.state.json', 1], // ADR-0026：智能提示经 StateIO 读状态，恰一次
         ['AGENTS.md', 1],
+        // no_hardcoded_credentials 取 staged diff 新增行与变更文件内容并集：staged 变更文件读一次
+        ['src/existing.ts', 1],
         // —— 已知例外（改动需明写理由）——
         // traces.log = 1：head 50（智能提示的阈值判定，决策 3）是剩下的唯一窗口读；
         // tail 20 的「有无失败证据」探测随死证据标志管道出清而消失。

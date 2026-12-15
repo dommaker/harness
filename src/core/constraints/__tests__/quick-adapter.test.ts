@@ -21,6 +21,7 @@ import { writePassedVerificationEvidence } from '../../../test-setup/verificatio
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { execFileSync } from 'child_process';
 
 let violatingDir: string;
 let cleanDir: string;
@@ -30,6 +31,7 @@ let CLEAN: ConstraintContext;
 beforeAll(() => {
   violatingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-quick-violating-'));
   cleanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-quick-clean-'));
+  execFileSync('git', ['init', '-q'], { cwd: cleanDir, stdio: 'pipe' });
   writePassedVerificationEvidence(cleanDir);
 
   VIOLATING = {
@@ -260,6 +262,7 @@ describe('collectConstraintFacts 公共事实入口', () => {
   it('缺省加载项目 merged config', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-facts-merged-'));
     try {
+      execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'pipe' });
       fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
       fs.writeFileSync(
         path.join(dir, '.harness', 'config.yml'),

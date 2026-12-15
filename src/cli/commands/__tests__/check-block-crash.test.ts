@@ -231,8 +231,9 @@ describe('check × warning 级检查器故障展示（review 回修）', () => {
     expect(out).toContain('boom');
     // 不以警告违规措辞出现
     expect(out).not.toContain('约束警告');
-    // 正常项评估不受影响
+    // 正常项评估不受影响；本夹具只有 warning 级约束，0 条已评估 error 项不产出业务完成结论
     expect(out).toContain('✅ warning 级约束: 1/1 通过');
-    expect(out).toContain('✅ 约束检查通过');
+    expect(out).toContain('error 级约束: 已评估 0 条');
+    expect(out).toContain('不产出业务完成结论');
   });
 });

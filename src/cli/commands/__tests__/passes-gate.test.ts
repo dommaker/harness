@@ -175,6 +175,54 @@ describe('passes-gate command', () => {
       });
     });
 
+    it('判过但无汇总行：计数如实显示「未知」，不显示编造的 1/1', async () => {
+      pkgContent = JSON.stringify({
+        scripts: { test: 'jest' },
+      });
+
+      const mockRunTests = jest.fn().mockResolvedValue({
+        passed: true,
+        passedTests: null,
+        failedTests: 0,
+        totalTests: null,
+        duration: 500,
+        failures: [],
+      });
+      (MockPassesGate as any).mockImplementation(() => ({
+        runTests: mockRunTests,
+      }));
+
+      const result = await runPassesGate({}, io);
+
+      expect(result).toEqual({ kind: 'ok' });
+      expect(io.outText()).toContain('通过: 未知/未知');
+      expect(io.outText()).not.toContain('1/1');
+    });
+
+    it('判负且无汇总行：总数显示「未知」，不显示 0/0', async () => {
+      pkgContent = JSON.stringify({
+        scripts: { test: 'jest' },
+      });
+
+      const mockRunTests = jest.fn().mockResolvedValue({
+        passed: false,
+        passedTests: null,
+        failedTests: null,
+        totalTests: null,
+        duration: 500,
+        failures: [],
+      });
+      (MockPassesGate as any).mockImplementation(() => ({
+        runTests: mockRunTests,
+      }));
+
+      const result = await runPassesGate({}, io);
+
+      expect(result.kind).toBe('fail');
+      expect(io.outText()).toContain('通过: 未知/未知');
+      expect(io.outText()).toContain('未取到计数');
+    });
+
     it('失败计数为 0 但判负（allowPartialPass 之外的形状）仍显示数值而非「未取到」', async () => {
       pkgContent = JSON.stringify({
         scripts: { test: 'jest' },

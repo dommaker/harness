@@ -257,4 +257,58 @@ describe('noHardcodedCredentials checker', () => {
       expect(await noHardcodedCredentials.evaluate(contentEnv(['.env.example']))).toEqual({ kind: 'pass', evidence: [] });
     });
   });
+
+  describe('diff 新增行与变更文件内容并集 + 证据不可得降级', () => {
+    it('diff 有干净新增行时仍扫描变更文件内容（含 untracked），同一命中去重', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'harness-cred-union-'));
+      writeFileSync(join(dir, 'secret.ts'), 'const dbPass' + 'word = "sup3r-s3cret-value";\n');
+      const env: CheckEnv = {
+        ...createRunEnv(dir),
+        context: { operation: 'commit', projectPath: dir, changedFiles: ['secret.ts'] },
+        stagedDiff: async () => '+++ b/src/a.ts\n+export const a = 1;\n',
+        stagedDiffNames: async () => 'src/a.ts',
+        srcScan: () => [],
+        evidenceAvailable: () => true,
+      };
+      const outcome = await noHardcodedCredentials.evaluate(env);
+      expect(outcome.kind).toBe('fail');
+      if (outcome.kind !== 'fail') return;
+      const hitLines = outcome.evidence.filter(line => line.includes('secret.ts:1'));
+      expect(hitLines).toHaveLength(1);
+    });
+
+    it('stagedDiff 不可用且变更清单未接线 → unknown + EvidenceMissing', async () => {
+      const env = makeEnv('');
+      env.evidenceAvailable = () => false;
+      const outcome = await noHardcodedCredentials.evaluate(env);
+      expect(outcome).toMatchObject({ kind: 'unknown', reasonCode: 'EvidenceMissing' });
+    });
+
+    it('stagedDiff 抛错且变更清单未接线 → unknown + EvidenceMissing', async () => {
+      const env = makeEnv('');
+      env.stagedDiff = async () => {
+        throw new Error('git failed');
+      };
+      const outcome = await noHardcodedCredentials.evaluate(env);
+      expect(outcome).toMatchObject({ kind: 'unknown', reasonCode: 'EvidenceMissing' });
+    });
+
+    it('stagedDiff 可用但抛错、显式 changedFiles 可读 → 仍扫描文件内容', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'harness-cred-throw-'));
+      writeFileSync(join(dir, 'secret.ts'), PASSWORD_ASSIGN + '\n');
+      const stagedDiff = jest.fn(async () => {
+        throw new Error('git failed');
+      });
+      const env: CheckEnv = {
+        ...createRunEnv(dir),
+        context: { operation: 'commit', projectPath: dir, changedFiles: ['secret.ts'] },
+        stagedDiff,
+        stagedDiffNames: async () => 'secret.ts',
+        srcScan: () => [],
+        evidenceAvailable: () => true,
+      };
+      expect((await noHardcodedCredentials.evaluate(env)).kind).toBe('fail');
+      expect(stagedDiff).toHaveBeenCalledTimes(1);
+    });
+  });
 });
